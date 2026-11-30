@@ -29,7 +29,7 @@ dependencies = [
     "shazamio>=0.9",
     "sqlalchemy>=2.0",
     "uvicorn[standard]>=0.32",
-    "yt-dlp>=2025.10.0",
+    "yt-dlp[default]>=2026.11.23",
 ]
 
 [project.optional-dependencies]

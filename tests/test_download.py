@@ -91,11 +91,23 @@ def test_yt_dlp_signs_in_with_a_copy_of_the_cookies_file(tmp_path, monkeypatch):
 
     monkeypatch.setattr(get_settings(), "cookies_file", tmp_path / "gone.txt")
     with download.signed_in({"quiet": True}) as options:
-        assert options == {"quiet": True}  # a missing file: as without one
+        assert "cookiefile" not in options and options["quiet"]  # missing: as without one
     monkeypatch.setattr(get_settings(), "cookies_file", None)
     monkeypatch.setattr(get_settings(), "media_dir", tmp_path / "media")
     with download.signed_in({"quiet": True}) as options:
-        assert options == {"quiet": True}
+        assert "cookiefile" not in options and options["quiet"]
+
+
+def test_yt_dlp_may_solve_youtube_s_puzzle_in_any_installed_runtime(tmp_path, monkeypatch):
+    from agentic_editor.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "cookies_file", None)
+    monkeypatch.setattr(get_settings(), "media_dir", tmp_path / "media")
+    # yt-dlp turns on only deno by itself; node is what a Mac set up by setup-macos.sh has.
+    with download.signed_in({"quiet": True}) as options:
+        assert set(options["js_runtimes"]) >= {"deno", "node"}
+    with download.signed_in({"js_runtimes": {"bun": {}}}) as options:
+        assert options["js_runtimes"] == {"bun": {}}  # the caller's own choice stays
 
 
 YOUTUBE_COOKIES = (
