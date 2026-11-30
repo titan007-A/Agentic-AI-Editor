@@ -12,6 +12,7 @@ import { filled, PresetFieldInputs, useFieldValues } from "@/components/job-fiel
 import { Textarea } from "@/components/ui/textarea";
 import { useTrimChoice } from "@/components/trim-choice";
 import { UploadList } from "@/components/upload-list";
+import { useMe } from "@/hooks/use-me";
 import { useUploads } from "@/hooks/use-uploads";
 import { api, errorText, type Job, type Preset } from "@/lib/api";
 import { fieldNotes, presetFields } from "@/lib/preset-fields.mjs";
@@ -26,6 +27,10 @@ export function NewJobForm({ onCreated }: { onCreated: (jobs: Job[]) => void }) 
   const fileInput = useRef<HTMLInputElement>(null);
   const fieldValues = useFieldValues();
   const trimChoice = useTrimChoice();
+  const daily = useMe()?.daily_videos ?? null;
+  // Jobs started on this page since it asked how many were made today.
+  const [startedHere, setStartedHere] = useState(0);
+  const left = daily ? Math.max(0, daily.limit - daily.made - startedHere) : null;
 
   useEffect(() => {
     api
@@ -76,6 +81,7 @@ export function NewJobForm({ onCreated }: { onCreated: (jobs: Job[]) => void }) 
         jobs = await api.createJobs(sources, chosen, notes, trim);
       }
       toast.success(`${jobs.length} job${jobs.length === 1 ? "" : "s"} queued`);
+      setStartedHere((n) => n + jobs.length);
       setLinks("");
       uploads.clear();
       setNotes("");
@@ -174,13 +180,21 @@ export function NewJobForm({ onCreated }: { onCreated: (jobs: Job[]) => void }) 
               uploads.pending ||
               sources.length === 0 ||
               chosen.length === 0 ||
-              !filled(fields, fieldValues.values)
+              !filled(fields, fieldValues.values) ||
+              (left !== null && sources.length > left)
             }
           >
             {uploads.pending
               ? "Waiting for the uploads..."
               : `Start ${sources.length > 1 ? `${sources.length} jobs` : "job"}`}
           </Button>
+          {daily && left !== null && (
+            <p className="text-sm text-muted-foreground" data-testid="daily-left">
+              {left === 0
+                ? `You've made all ${daily.limit} of today's videos; more from midnight.`
+                : `${left} of ${daily.limit} videos left today.`}
+            </p>
+          )}
         </form>
         {trimChoice.dialog}
       </CardContent>

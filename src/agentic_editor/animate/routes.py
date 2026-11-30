@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from agentic_editor import features, instagram, jobs
+from agentic_editor import features, instagram, jobs, limits
 from agentic_editor.animate import (
     images,
     maps,
@@ -32,6 +32,7 @@ from agentic_editor.animate import (
 )
 from agentic_editor.animate.plan import MAX_SCENES, Plan, Song, song_spans
 from agentic_editor.db import Animation, AnimationAutopilot, InstagramChannel, Job, Output
+from agentic_editor.db import User as Account
 from agentic_editor.render import fonts
 
 log = logging.getLogger(__name__)
@@ -183,6 +184,21 @@ def operations(
         if not features.enabled(account, FEATURE, session):
             raise HTTPException(403, "the animation studio isn't on for this account yet")
 
+    def allowed_style(account, style: str) -> str:
+        """The style an animation of `account` is made in (limits.style_for), or 422."""
+        try:
+            return limits.style_for(account, style)
+        except limits.LimitReached as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    def within_limit(owner_id: str | None, session: Session) -> None:
+        """409 when the animation's owner has made all the videos it may make today."""
+        owner = session.get(Account, owner_id) if owner_id else None
+        try:
+            limits.check(session, owner)
+        except limits.LimitReached as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     def find(animation_id: str, session: Session, account) -> Animation:
         studio_user(account, session)
         found = session.get(Animation, animation_id)
@@ -269,12 +285,14 @@ def operations(
         studio_user(account, session)
         if body.voice not in ("auto", *voice.GROUPS, *voice.BY_ID):
             raise HTTPException(422, f"no voice {body.voice!r}")
+        style = allowed_style(account, body.style)
+        within_limit(account.id, session)
         idea = " ".join(body.idea.split())
         found = Animation(
             owner_id=account.id, idea=idea, kind=body.kind,
-            style=body.style, voice=body.voice, length=body.length, images=body.images,
+            style=style, voice=body.voice, length=body.length, images=body.images,
         )  # fmt: skip
-        if body.style == singer.STYLE:
+        if style == singer.STYLE:
             photos = list(dict.fromkeys(body.photos))
             if not photos:
                 raise HTTPException(422, "a singer edit needs at least one photo of the singer")
@@ -323,7 +341,8 @@ def operations(
                 422, "a singer edit is made from a song and photos; it can't change style"
             )
         if body.style:
-            update["style"] = found.style = body.style
+            owner = session.get(Account, found.owner_id) if found.owner_id else None
+            update["style"] = found.style = allowed_style(owner, body.style)
         if body.voice:
             if body.voice not in (*voice.GROUPS, *voice.BY_ID):
                 raise HTTPException(422, f"no voice {body.voice!r}")
@@ -414,10 +433,19 @@ def operations(
         rendered once drafted."""
         found = find(animation_id, session, account)
         idle(found)
+        owner = session.get(Account, found.owner_id) if found.owner_id else None
+        room = limits.left(session, owner)
         try:
             made = studio.new_parts(session, found)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
+        if room is not None and len(made) > room:
+            session.rollback()
+            raise HTTPException(
+                409,
+                f"that makes {len(made)} reels and {owner.username} can make {room} more "
+                f"today (limit {owner.daily_videos} a day)",
+            )
         session.commit()
         turns = sessionmaker(session.get_bind(), expire_on_commit=False)
         studio.next_part(made[0].made_from, turns)
@@ -547,6 +575,7 @@ def operations(
             )
         for key, value in body.model_dump().items():
             setattr(pilot, key, value)
+        pilot.style = allowed_style(account, body.style)
         pilot.topics = [" ".join(t.split())[:200] for t in body.topics if t.strip()]
         pilot.niche = " ".join(body.niche.split())
         pilot.base_url = public_base(request)
@@ -559,6 +588,8 @@ def operations(
         pilot = pilot_of(account, session)
         if pilot is None or (not pilot.topics and not pilot.niche.strip() and pilot.style != "map"):
             raise HTTPException(409, "give the autopilot a niche or some topics first")
+        allowed_style(account, pilot.style)
+        within_limit(account.id, session)
         found = schedule.new_animation(session, pilot, datetime.now().date())
         session.commit()
         jobs.animate(found.id)

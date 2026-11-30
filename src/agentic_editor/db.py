@@ -52,6 +52,10 @@ class User(Base):
     presets_by: Mapped[str | None] = mapped_column(String(12), default=None)
     # Raised on a password change or removal, which ends every session signed in before.
     session_version: Mapped[int] = mapped_column(default=0)
+    # Videos it may make a day, and the animation styles it may use; None: no limit, every
+    # style (limits.py).
+    daily_videos: Mapped[int | None] = mapped_column(default=None)
+    animation_styles: Mapped[list[str] | None] = mapped_column(JSON, default=None)
     created_at: Mapped[datetime] = mapped_column(default=_now)
     last_seen_at: Mapped[datetime | None]
 

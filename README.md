@@ -265,6 +265,14 @@ nobody sees presets meant for someone else. The admin sees
 everyone's work, with who made each, and manages every employee's presets from the Presets
 page ("Whose presets"), or from People.
 
+Admins with the `video_limits` feature set on People how many videos a day each person may
+make ("Videos a day"; empty means no limit; another admin's only by the primary account,
+never their own). An edit or an animation counts on the India day it was asked for, unless
+it failed; an animation's render is not another video. Past the limit new jobs,
+regenerates and animations are refused until midnight, and autopilots wait for the next
+day. An account can also be held to some animation styles (`users.animation_styles`, e.g.
+`["map"]` for World map only; set in the database for now).
+
 On Autopilot, the Ready and Needs a look piles show only folders at first, one per preset,
 each with its video count and the newest video's picture. Tapping a folder opens it on its
 videos; "All folders" or the browser's back button closes it, and the address

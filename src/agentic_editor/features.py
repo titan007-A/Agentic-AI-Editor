@@ -20,9 +20,10 @@ from agentic_editor.db import User as Account
 # (animate/). kick_clipper: the Kick Clipper tab, 15-30 s clips cut from Kick streams'
 # moments, live ones too (clipper/). channel_autopilot: the Channel autopilot tab, an
 # Instagram page that finds, edits, checks and posts its own reels (channel/).
+# video_limits: on the People page, how many videos each person may make a day (limits.py).
 FEATURES = (
     "trial_reel", "fun", "niche_finder", "trim_choice", "youtube_songs", "dm_queue",
-    "animation_studio", "kick_clipper", "channel_autopilot",
+    "animation_studio", "kick_clipper", "channel_autopilot", "video_limits",
 )  # fmt: skip
 DEFAULT_USERS = ("siddhant",)
 # Features first tried by other accounts than DEFAULT_USERS.
@@ -37,6 +38,7 @@ DEFAULTS = {
     "animation_studio": ("siddhant", "siddhant-content"),
     "kick_clipper": ("siddhant", "employee"),
     "channel_autopilot": ("siddhant", "siddhant-content"),
+    "video_limits": ("siddhant", "prajjwal"),
 }
 
 

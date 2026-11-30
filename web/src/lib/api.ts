@@ -415,6 +415,10 @@ export type Me = {
   buffer_failed?: number;
   /** The server has the TikTok gateway: TikTok links download and researches search TikTok. */
   tiktok?: boolean;
+  /** Videos it may make a day and how many it made today (India day); null: no limit. */
+  daily_videos?: { limit: number; made: number } | null;
+  /** The animation styles it may use; null: every one. */
+  animation_styles?: string[] | null;
 };
 
 export type FunBadge = {
@@ -482,6 +486,11 @@ export type Account = {
   last_seen_at: string | null;
   jobs: number;
   presets: number;
+  /** Videos it may make a day (null: no limit) and how many it made today. */
+  daily_videos?: number | null;
+  made_today?: number;
+  /** The animation styles it may use; null: every one. */
+  animation_styles?: string[] | null;
 };
 
 /** Which of the admin's presets one employee has, and the presets only they have. */
@@ -1699,6 +1708,12 @@ export const api = {
     }),
   changeRole: (id: string, role: "member" | "admin", myPassword: string) =>
     request<Account>("POST", `/admin/users/${id}/role`, { role, my_password: myPassword }),
+  setLimits: (id: string, dailyVideos: number | null) =>
+    request<{ daily_videos: number | null; made_today: number }>(
+      "PUT",
+      `/admin/users/${id}/limits`,
+      { daily_videos: dailyVideos },
+    ),
   setPrivatePresets: (id: string, on: boolean, by: string | null = null) =>
     request<{ private_presets: boolean; presets_by: string | null; presets: number }>(
       "PUT",

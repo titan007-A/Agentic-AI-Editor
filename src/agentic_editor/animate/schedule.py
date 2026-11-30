@@ -14,7 +14,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
-from agentic_editor import buffer_posts, features, instagram
+from agentic_editor import buffer_posts, features, instagram, limits
 from agentic_editor.animate import studio
 from agentic_editor.db import Animation, AnimationAutopilot, InstagramChannel, Job, Output, User
 from agentic_editor.settings import Settings
@@ -72,6 +72,9 @@ def start_due(Session: sessionmaker, now: datetime | None = None, queue=None) ->
                 continue
             if not pilot.topics and not pilot.niche.strip() and pilot.style != "map":
                 continue  # nothing to make a reel about (a World map one has its own ideas)
+            if limits.left(db, owner) == 0:
+                log.info("autopilot: %s has made all of today's videos", owner.username)
+                continue
             started.append(new_animation(db, pilot, now.date()).id)
         db.commit()
     for animation_id in started:

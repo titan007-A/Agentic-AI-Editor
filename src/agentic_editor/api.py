@@ -43,6 +43,7 @@ from agentic_editor import (
     hosting,
     instagram,
     jobs,
+    limits,
     mcp_access,
     niche,
     research,
@@ -262,6 +263,15 @@ class AccountView(BaseModel):
     last_seen_at: datetime | None
     jobs: int
     presets: int
+    # Videos it may make a day (None: no limit), how many it made today, and the animation
+    # styles it may use (None: every one); see limits.py.
+    daily_videos: int | None = None
+    made_today: int = 0
+    animation_styles: list[str] | None = None
+
+
+class LimitsRequest(BaseModel):
+    daily_videos: int | None = Field(default=None, ge=0, le=limits.MOST)
 
 
 # One preset a job (and a feed): the owner wants each video edited one way at a time.
@@ -1033,6 +1043,13 @@ def create_app(
                     password_hash=settings.password_hash,
                 )  # fmt: skip
 
+    def within_limit(account: Account | None, session: Session, wanted: int = 1) -> None:
+        """409 when `wanted` more videos would take the account past its daily limit."""
+        try:
+            limits.check(session, account, wanted)
+        except limits.LimitReached as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     def enqueue(session: Session, **fields) -> Job:
         job = Job(**fields)
         session.add(job)
@@ -1091,6 +1108,9 @@ def create_app(
             "primary": accounts.is_primary(session, account),
             "notice_accepted": accepted,
             "features": features.of(account, session),
+            # {limit, made} today, or None (limits.py); the studio's styles, or None: all.
+            "daily_videos": limits.usage(session, account),
+            "animation_styles": limits.styles_allowed(account),
             "buffer_failed": buffer_posts.failed_count(session, account.id),
             # TikTok links and research, with the TikTok gateway set (tiktok.py).
             "tiktok": tiktok.available(settings),
@@ -1442,6 +1462,7 @@ def create_app(
         sources = list(dict.fromkeys(s.strip() for s in body.sources if s.strip()))
         for source in sources:  # all of them before any job starts
             check_source(source)
+        within_limit(account, session, len(sources))
         created = []
         for source in sources:
             title = source if source.startswith("http") else ""
@@ -2219,6 +2240,7 @@ def create_app(
         owner = session.get(Account, job.owner_id) if job.owner_id else None
         if body.preset not in presets(owner):
             raise HTTPException(422, f"unknown preset {body.preset}")
+        within_limit(owner, session)
         # The new notes say what should change; the earlier instruction still stands.
         notes = "\n".join(n.strip() for n in (job.notes, body.notes) if n and n.strip())
         new = enqueue(
@@ -3453,9 +3475,30 @@ def create_app(
                 last_seen_at=a.last_seen_at,
                 jobs=counts.get(a.id, 0) + (counts.get(None, 0) if a is first else 0),
                 presets=len(list(presets_dir(a).glob("*.yaml"))),
+                daily_videos=a.daily_videos,
+                made_today=limits.made_today(session, a.id),
+                animation_styles=limits.styles_allowed(a),
             )
             for a in rows
         ]
+
+    @app.put("/api/admin/users/{account_id}/limits")
+    def set_limits(account_id: str, body: LimitsRequest, me: Admin, session: DB) -> dict:
+        """How many videos a day the account may make (None: no limit): for the admins
+        with the feature, on anyone but themselves; another admin's by the primary only."""
+        if not features.enabled(me, limits.FEATURE, session):
+            raise HTTPException(403, "setting daily video limits isn't on for this account")
+        target = find_account(account_id, session)
+        if target.id == me.id:
+            raise HTTPException(422, "you can't set your own limit")
+        if target.role == accounts.ADMIN:
+            primary_only(me, session)
+        target.daily_videos = body.daily_videos
+        session.commit()
+        return {
+            "daily_videos": target.daily_videos,
+            "made_today": limits.made_today(session, target.id),
+        }
 
     def confirm(me: Account, password: str, request: Request) -> None:
         """Making an admin, or changing an admin's password, takes the admin's own password
