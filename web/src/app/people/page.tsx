@@ -9,6 +9,7 @@ import {
   ShieldMinus,
   ShieldPlus,
   SlidersHorizontal,
+  Timer,
   Trash2,
   UserPlus,
 } from "lucide-react";
@@ -41,6 +42,57 @@ import { useMe } from "@/hooks/use-me";
 import { api, errorText, type Account, type Assigned } from "@/lib/api";
 
 const MIN_PASSWORD = 8;
+
+/** How many videos a day one account may make (empty: no limit), for the admins who set
+ * limits. Made today counts edits and animations, not failed ones. */
+function DailyLimit({ person, onSaved }: { person: Account; onSaved: (n: number | null) => void }) {
+  const [value, setValue] = useState(person.daily_videos?.toString() ?? "");
+  const [saving, setSaving] = useState(false);
+  const saved = person.daily_videos?.toString() ?? "";
+  const valid = value.trim() === "" || /^\d{1,4}$/.test(value.trim());
+
+  async function save() {
+    const n = value.trim() === "" ? null : Number(value.trim());
+    setSaving(true);
+    try {
+      const done = await api.setLimits(person.id, n);
+      onSaved(done.daily_videos);
+      toast.success(
+        done.daily_videos === null
+          ? `${person.username} has no daily limit`
+          : `${person.username} can make ${done.daily_videos} videos a day`,
+      );
+    } catch (err) {
+      toast.error(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <Timer className="size-4" aria-hidden />
+      <Label htmlFor={`limit-${person.id}`}>Videos a day</Label>
+      <Input
+        id={`limit-${person.id}`}
+        inputMode="numeric"
+        className="h-9 w-24"
+        placeholder="no limit"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+      />
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={save}
+        disabled={saving || !valid || value.trim() === saved}
+      >
+        Save
+      </Button>
+      <span className="text-xs text-muted-foreground">{person.made_today ?? 0} made today</span>
+    </div>
+  );
+}
 
 function seen(at: string | null): string {
   // The server's times are UTC without saying so, like a job's created_at.
@@ -127,6 +179,7 @@ export default function PeoplePage() {
   if (people === null) return <p className="text-sm text-muted-foreground">Loading...</p>;
   // The primary account makes, changes and removes the other admins; the others run employees.
   const primary = me?.primary === true;
+  const setsLimits = me?.features?.includes("video_limits") ?? false;
   const boss = people.find((p) => p.primary);
   const adding = primary ? role : "member";
 
@@ -376,6 +429,22 @@ export default function PeoplePage() {
                 {person.jobs} {person.jobs === 1 ? "job" : "jobs"} · {person.presets} presets · last
                 seen {seen(person.last_seen_at)}
               </p>
+              {setsLimits && person.id !== me?.id && (person.role === "member" || primary) ? (
+                <DailyLimit
+                  person={person}
+                  onSaved={(n) =>
+                    setPeople((all) =>
+                      (all ?? []).map((p) => (p.id === person.id ? { ...p, daily_videos: n } : p)),
+                    )
+                  }
+                />
+              ) : (
+                person.daily_videos != null && (
+                  <p className="text-xs text-muted-foreground">
+                    Limit: {person.daily_videos} videos a day ({person.made_today ?? 0} made today)
+                  </p>
+                )
+              )}
               {person.role === "admin" && person.private_presets && (
                 <p className="text-xs text-muted-foreground">
                   Private presets: only {person.username} and the primary account see them.

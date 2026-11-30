@@ -33,7 +33,7 @@ from pathlib import Path
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from agentic_editor import research, tiktok
+from agentic_editor import limits, research, tiktok
 from agentic_editor.clipper import hunt as kick_hunt
 from agentic_editor.db import (
     ChannelPilot,
@@ -44,6 +44,7 @@ from agentic_editor.db import (
     Job,
     KickHunt,
     PileFolder,
+    User,
 )
 from agentic_editor.download import signed_in
 
@@ -439,6 +440,10 @@ def _check(
                 .where(FeedItem.feed_id == feed.id, Job.status.in_(("queued", "running")))
             )
             room = max(0, feed.batch - busy) if active(feed, now.hour) else 0
+            owner = db.get(User, feed.owner_id) if feed.owner_id else None
+            today = limits.left(db, owner)
+            if today is not None and today < room:
+                room = today  # the rest wait for tomorrow (limits.py)
             if feed.topic and room and new:
                 # Looked at below, with the database let go meanwhile.
                 topic, waiting = feed.topic, new

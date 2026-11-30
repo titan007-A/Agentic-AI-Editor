@@ -62,9 +62,6 @@ const STYLES = [
   ["song", "Song story (a song's hook)"],
   ["singer", "Singer edit (a song + the singer's photos)"],
 ] as const;
-// The autopilot writes from topics: a Song story is made from a song someone names, a
-// singer edit from a song and someone's photos.
-const PILOT_STYLES = STYLES.filter(([s]) => s !== "song" && s !== "singer");
 const MAX_PHOTOS = 6;
 const MAP_LOOKS = [
   ["cards", "Picture cards"],
@@ -330,6 +327,18 @@ function SongPanel({
 export default function AnimationsPage() {
   const me = useMe();
   const allowed = me?.features?.includes("animation_studio") ?? false;
+  // An account may be given only some styles (the server holds it to them).
+  const onlyStyles = me?.animation_styles ?? null;
+  const styles = useMemo(
+    () => (onlyStyles ? STYLES.filter(([s]) => onlyStyles.includes(s)) : STYLES),
+    [onlyStyles],
+  );
+  // The autopilot writes from topics: a Song story is made from a song someone names, a
+  // singer edit from a song and someone's photos.
+  const pilotStyles = useMemo(
+    () => styles.filter(([s]) => s !== "song" && s !== "singer"),
+    [styles],
+  );
   const [list, setList] = useState<Animation[]>([]);
   const [current, setCurrent] = useState<Animation | null>(null);
   const [draft, setDraft] = useState<AnimationPlan | null>(null);
@@ -338,7 +347,10 @@ export default function AnimationsPage() {
   const [idea, setIdea] = useState("");
   const [part, setPart] = useState("");
   const [kind, setKind] = useState("auto");
-  const [style, setStyle] = useState("auto");
+  const [chosenStyle, setStyle] = useState("auto");
+  // The style asked for: one the account may use (its first when "auto" isn't one).
+  const style =
+    onlyStyles?.length && !onlyStyles.includes(chosenStyle) ? onlyStyles[0] : chosenStyle;
   const [voice, setVoice] = useState("auto");
   const [length, setLength] = useState("auto");
   const [pictures, setPictures] = useState(true);
@@ -549,6 +561,16 @@ export default function AnimationsPage() {
     void loadIdeas(next);
   }
 
+  // An account given only some styles opens on its first one (a World map one with ideas).
+  const firstStyle = onlyStyles?.[0];
+  useEffect(() => {
+    if (firstStyle !== "map") return;
+    api
+      .animationIdeas(firstStyle)
+      .then((r) => setIdeas(r.ideas))
+      .catch(() => {});
+  }, [firstStyle]);
+
   function playSample(id: string) {
     if (!id || ["auto", "narrator", "calm", "energetic"].includes(id)) return;
     sample.current?.pause();
@@ -699,7 +721,7 @@ export default function AnimationsPage() {
                     value={style}
                     onChange={(e) => chooseStyle(e.target.value)}
                   >
-                    {STYLES.map(([k, label]) => (
+                    {styles.map(([k, label]) => (
                       <option key={k} value={k}>
                         {label}
                       </option>
@@ -752,7 +774,7 @@ export default function AnimationsPage() {
                         key={one}
                         size="sm"
                         variant="outline"
-                        className="h-auto min-h-9 text-left text-xs whitespace-normal"
+                        className="h-auto min-h-9 max-w-full text-left text-xs whitespace-normal"
                         onClick={() => setIdea(one)}
                       >
                         {one}
@@ -835,7 +857,7 @@ export default function AnimationsPage() {
 
           <AnimationAutopilotCard
             voices={voices}
-            styles={PILOT_STYLES}
+            styles={pilotStyles}
             kinds={KINDS}
             lengths={LENGTHS}
             onStarted={(a) => {
@@ -918,8 +940,9 @@ export default function AnimationsPage() {
                     <div className="space-y-1">
                       <Label>Style</Label>
                       <div className="flex flex-wrap gap-2">
-                        {STYLES.filter(([s]) => !["auto", "song", "singer"].includes(s)).map(
-                          ([s, label]) => (
+                        {styles
+                          .filter(([s]) => !["auto", "song", "singer"].includes(s))
+                          .map(([s, label]) => (
                             <Button
                               key={s}
                               size="sm"
@@ -929,8 +952,7 @@ export default function AnimationsPage() {
                             >
                               {label}
                             </Button>
-                          ),
-                        )}
+                          ))}
                       </div>
                     </div>
                     <div className="space-y-1">
