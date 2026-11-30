@@ -790,6 +790,13 @@ owner's earlier reel tool ran it: each chunk twice, once phase-inverted, average
 median vocal SDR against 8.5 dB, and is faster, but its vocals sounded worse on real reels.
 Only the MDX models read the denoise and overlap settings.
 
+### YouTube downloads need a JavaScript runtime
+
+YouTube hides its video addresses behind a JavaScript puzzle. yt-dlp solves it with the
+EJS scripts (installed with `yt-dlp[default]`) in deno, node 23.5 or newer (the macOS
+setup installs node) or bun, whichever is on the PATH. Without one, some formats are
+missing and others fail with "HTTP Error 403: Forbidden".
+
 ### YouTube asks to sign in
 
 A machine that looks up many videos is sometimes told by YouTube to "confirm you're not a

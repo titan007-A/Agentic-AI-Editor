@@ -40,10 +40,19 @@ def _with_cookies(options: dict, path: Path) -> Iterator[dict]:
         yield {**options, "cookiefile": str(copy)}
 
 
+# YouTube hides its video addresses behind a JavaScript puzzle. yt-dlp solves it with the
+# EJS scripts (the yt-dlp[default] extra) in whichever of these is installed; yt-dlp turns
+# on only deno by itself, and without a runtime some formats are missing and others answer
+# "HTTP Error 403".
+JS_RUNTIMES = ("deno", "node", "bun")
+
+
 @contextmanager
 def signed_in(options: dict) -> Iterator[dict]:
-    """yt-dlp's `options` with the YouTube login (pasted on the System page, or the file
-    Settings.cookies_file names), when there is one, as a copy (see _with_cookies)."""
+    """yt-dlp's `options` for YouTube: the JavaScript runtimes (JS_RUNTIMES), and the
+    YouTube login (pasted on the System page, or the file Settings.cookies_file names),
+    when there is one, as a copy (see _with_cookies)."""
+    options = {"js_runtimes": {name: {} for name in JS_RUNTIMES}, **options}
     settings = get_settings()
     path = login_path(YOUTUBE, settings)
     if not path.is_file():
@@ -429,11 +438,12 @@ def update_ytdlp() -> str:
     """Upgrade yt-dlp inside the running environment and return the installed version.
 
     Sites change often enough that the locked version goes stale between releases."""
+    # With [default], the EJS scripts YouTube needs (see JS_RUNTIMES) move with it.
     uv = shutil.which("uv")
     if uv:
-        cmd = [uv, "pip", "install", "--python", sys.executable, "--upgrade", "yt-dlp"]
+        cmd = [uv, "pip", "install", "--python", sys.executable, "--upgrade", "yt-dlp[default]"]
     else:
-        cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp"]
+        cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp[default]"]
     subprocess.run(cmd, check=True, capture_output=True)
     result = subprocess.run(
         [sys.executable, "-c", "import yt_dlp.version; print(yt_dlp.version.__version__)"],
