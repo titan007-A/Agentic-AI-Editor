@@ -29,10 +29,10 @@ fi
 if [ -d "$SRC/.git" ]; then
   echo "==> Updating $SRC to $VERSION"
   git -C "$SRC" fetch -q --depth=1 origin "refs/tags/$VERSION:refs/tags/$VERSION"
-  git -C "$SRC" checkout -q "$VERSION"
+  git -C "$SRC" -c advice.detachedHead=false checkout -q "$VERSION"
 else
   echo "==> Cloning into $SRC"
-  git clone -q --depth=1 --branch "$VERSION" \
+  git -c advice.detachedHead=false clone -q --depth=1 --branch "$VERSION" \
     https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git "$SRC"
 fi
 
