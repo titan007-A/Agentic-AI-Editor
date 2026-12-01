@@ -95,6 +95,7 @@ from agentic_editor.download import (
     forget_login,
     login_state,
     save_login,
+    token_server,
     update_ytdlp,
     youtube_rest,
 )
@@ -1177,6 +1178,7 @@ def create_app(
             state = login_state(login, settings)
             if login is YOUTUBE:  # until when YouTube asked this computer to wait, if it did
                 state["resting_until"] = youtube_rest()
+                state["tokens"] = token_server(settings)
             return state
 
         @app.put(url, name=f"set_{name}_login")

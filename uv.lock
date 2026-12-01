@@ -38,6 +38,7 @@ name = "agentic-editor"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "bgutil-ytdlp-pot-provider" },
     { name = "boto3" },
     { name = "ddgs" },
     { name = "fastapi" },
@@ -94,6 +95,7 @@ requires-dist = [
     { name = "audio-separator", extras = ["cpu"], marker = "sys_platform == 'darwin' and extra == 'ml'", specifier = ">=0.39" },
     { name = "audio-separator", extras = ["gpu"], marker = "sys_platform == 'linux' and extra == 'ml'", specifier = ">=0.39" },
     { name = "audioread", marker = "extra == 'ml'", specifier = ">=3.0" },
+    { name = "bgutil-ytdlp-pot-provider", specifier = "==2.0.2" },
     { name = "boto3", specifier = ">=1.35" },
     { name = "ddgs", specifier = ">=9" },
     { name = "en-core-web-sm", marker = "extra == 'ml'", url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" },
@@ -354,6 +356,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/96/15/4e623478a9628ad4cee2391f19aba0b16c1dd6fedcb2a399f0928097b597/beartype-0.18.5.tar.gz", hash = "sha256:264ddc2f1da9ec94ff639141fbe33d22e12a9f75aa863b83b7046ffff1381927", size = 1193506, upload-time = "2024-04-21T07:25:58.64Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/64/43/7a1259741bd989723272ac7d381a43be932422abcff09a1d9f7ba212cb74/beartype-0.18.5-py3-none-any.whl", hash = "sha256:5301a14f2a9a5540fe47ec6d34d758e9cd8331d36c4760fc7a5499ab86310089", size = 917762, upload-time = "2024-04-21T07:25:55.758Z" },
+]
+
+[[package]]
+name = "bgutil-ytdlp-pot-provider"
+version = "2.0.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/b5/a4/b3cf2bf773009b9701f953bd62a6b585905ef498b37bd449767b5e9cd2ed/bgutil_ytdlp_pot_provider-2.0.2.tar.gz", hash = "sha256:a127b20c4757edb33f88061afb01220829d1b340638cf638a293065577a000b4", size = 12095, upload-time = "2026-10-07T17:22:06.685Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/fa/ac/9da2e48eb58bbeb2c56739eed37c0e4c17b3c20c4c53a49c5a62c47a1148/bgutil_ytdlp_pot_provider-2.0.2-py3-none-any.whl", hash = "sha256:4f488008d25a715837df79472aad06ea052d20e14ad3a02609bbb0fbd746b8be", size = 12778, upload-time = "2026-10-07T17:22:05.578Z" },
 ]
 
 [[package]]

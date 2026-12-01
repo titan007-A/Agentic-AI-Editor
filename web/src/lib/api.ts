@@ -532,6 +532,8 @@ export type SiteLogin = {
   signed_out?: string | null;
   /** YouTube only: until when it asked the server to wait, if it did. */
   resting_until?: string | null;
+  /** YouTube only: the PO token server, if one is set, and whether it answers. */
+  tokens?: { set: boolean; up: boolean; version: string | null };
 };
 
 /** The TikTok gateway (a second Mac on a VPN, reached by an SSH tunnel), as checked just now. */

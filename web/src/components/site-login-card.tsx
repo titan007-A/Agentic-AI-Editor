@@ -100,6 +100,16 @@ function SiteLoginCard({ site, primary }: { site: Site; primary: boolean }) {
             it. Paste a fresh one.
           </p>
         )}
+        {login?.tokens?.set && (
+          <p
+            data-testid={`${site.key}-tokens`}
+            className={login.tokens.up ? "text-muted-foreground" : "font-semibold text-destructive"}
+          >
+            {login.tokens.up
+              ? `Proof-of-origin tokens: on (token server ${login.tokens.version ?? ""}).`
+              : "The PO token server isn't answering: YouTube calls go on without tokens."}
+          </p>
+        )}
         {login?.resting_until && (
           <p data-testid={`${site.key}-resting`}>
             {site.name} asked this computer to wait until {clock(login.resting_until)}. Its jobs

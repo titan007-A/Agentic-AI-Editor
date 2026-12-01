@@ -87,6 +87,9 @@ class Settings(BaseSettings):
     meta_config_id: str = ""
     # A SearXNG server asked before the other search engines (websearch.py); empty: none.
     searxng_url: str = ""
+    # The PO token server YouTube calls take proof-of-origin tokens from (bgutil, set up by
+    # scripts/setup-pot-provider-mac.sh, http://127.0.0.1:4416); empty: none (download.py).
+    pot_provider_url: str = ""
     # The proxy TikTok is reached through (gateway.py): TikTok is blocked from India, so a
     # second Mac on a VPN carries it, through an SSH tunnel on this machine
     # (scripts/macos-tiktok-gateway.sh), as socks5h://127.0.0.1:1080. Empty: no gateway,
