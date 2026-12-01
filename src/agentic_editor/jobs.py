@@ -20,6 +20,7 @@ from agentic_editor import (
     autopilot,
     caption,
     comments,
+    download,
     features,
     fun,
     names,
@@ -152,6 +153,13 @@ AGING = timedelta(minutes=30)
 # (owner: "10 min ka nhi, jada se jada 1 min ka wait").
 CAPTION_AGING = timedelta(minutes=1)
 _claiming = threading.Lock()
+# A job YouTube turned away ("confirm you're not a bot", download.YouTubeBusy) goes back in
+# the queue and tries again by itself, a little later each time, instead of failing: YouTube
+# lets go after a while (within two hours on 2026-11-30 and 2026-12-01, when people had to
+# press Retry on every job). One that has waited YOUTUBE_PATIENCE fails.
+YOUTUBE_WAITS = (timedelta(minutes=15), timedelta(minutes=30), timedelta(minutes=60))
+YOUTUBE_PATIENCE = timedelta(hours=12)
+WAITING = "youtube"  # the stage of a job waiting for YouTube
 
 
 def _utc(at: datetime) -> datetime:
@@ -160,6 +168,13 @@ def _utc(at: datetime) -> datetime:
 
 
 Turn = tuple[str, str | int]  # ("job", job id) or ("caption", output id)
+
+
+def waiting(job: Job, now: datetime | None = None) -> bool:
+    """A queued job whose time hasn't come yet (see wait_for_youtube)."""
+    if job.status != "queued" or job.wait_until is None:
+        return False
+    return _utc(job.wait_until) > (now or datetime.now(UTC))
 
 
 def automatic_jobs(db, ids: list[str]) -> set[str]:
@@ -195,7 +210,8 @@ def next_turn(db, now: datetime) -> Turn | None:
     waited CAPTION_AGING), then the account with the least running,
     then the one served longest ago, then the oldest. One person's long queue (jobs, and
     the captions each of them adds) never holds everyone else up."""
-    jobs_ = db.scalars(select(Job).where(Job.status == "queued")).all()
+    queued = db.scalars(select(Job).where(Job.status == "queued")).all()
+    jobs_ = [j for j in queued if not waiting(j, now)]
     captions = db.execute(
         select(Output.id, Output.caption_queued_at, Job.id, Job.owner_id, Job.created_at)
         .join(Output.job)
@@ -278,7 +294,14 @@ def take_turn(made_for: Turn) -> None:
     Session = sessions()
     chosen = claim_turn(Session)
     if chosen is None:
-        return  # deleted, or run by an earlier turn
+        # Deleted, or run by an earlier turn; or a job waiting for YouTube asked early: it
+        # keeps a turn for its time.
+        if made_for[0] == "job":
+            with Session() as db:
+                job = db.get(Job, made_for[1])
+                if job is not None and waiting(job):
+                    turn_at(job.id, _utc(job.wait_until))
+        return
     if chosen != made_for:
         log.info("the turn of %s %s went to %s %s", *made_for, *chosen)
     kind, ident = chosen
@@ -294,7 +317,7 @@ def run_job(job_id: str, Session: sessionmaker, settings: Settings, run=pipeline
     try:
         with Session() as db:
             job = db.get(Job, job_id)
-            job.status = "running"
+            job.status, job.wait_until = "running", None
             job.started_at = job.started_at or datetime.now(UTC)
             db.commit()
             source, preset_names, notes = job.source, list(job.presets), job.notes
@@ -377,6 +400,8 @@ def run_job(job_id: str, Session: sessionmaker, settings: Settings, run=pipeline
             except Exception:  # the video is made; only what follows it went wrong
                 log.exception("job %s: the autopilot's next step failed", job_id)
     except Exception as exc:
+        if isinstance(exc, download.YouTubeBusy) and wait_for_youtube(job_id, Session, exc):
+            return
         log.exception("job %s failed", job_id)
         with Session() as db:
             job = db.get(Job, job_id)
@@ -389,6 +414,46 @@ def run_job(job_id: str, Session: sessionmaker, settings: Settings, run=pipeline
                 source.removeprefix(studio.SOURCE), Session, settings, ok=False,
                 error=f"the render failed: {exc}",
             )  # fmt: skip
+
+
+def turn_at(job_id: str, at: datetime) -> None:
+    """A turn for a queued job at `at` (see take_turn), a moment after, so it is due then."""
+    delay = max(0.0, (at - datetime.now(UTC)).total_seconds()) + 2
+    process.schedule((job_id,), delay=delay)
+
+
+def wait_for_youtube(
+    job_id: str, Session: sessionmaker, busy: download.YouTubeBusy, now: datetime | None = None
+) -> bool:
+    """Put a job YouTube turned away back in the queue for later (YOUTUBE_WAITS, and never
+    before YouTube's rest is over); True, or False once it has waited YOUTUBE_PATIENCE."""
+    now = now or datetime.now(UTC)
+    with Session() as db:
+        job = db.get(Job, job_id)
+        if job is None:
+            return True  # deleted meanwhile
+        # Its waits since it was asked for (Retry asks again: created_at is then).
+        waits = db.scalars(
+            select(Event.created_at)
+            .where(
+                Event.job_id == job_id,
+                Event.stage == WAITING,
+                Event.created_at >= job.created_at,
+            )
+            .order_by(Event.created_at)
+        ).all()
+        if waits and now - _utc(waits[0]) >= YOUTUBE_PATIENCE:
+            return False
+        until = max(now + YOUTUBE_WAITS[min(len(waits), len(YOUTUBE_WAITS) - 1)], busy.until)
+        minutes = -(-(until - now).total_seconds() // 60)
+        job.status, job.stage, job.progress, job.error = "queued", WAITING, 0.0, None
+        job.wait_until = until
+        message = f"{busy} This job tries again by itself in {minutes:.0f} minutes."
+        db.add(Event(job_id=job_id, stage=WAITING, message=message, progress=0.0, created_at=now))
+        db.commit()
+    log.info("job %s waits for YouTube until %s", job_id, until)
+    turn_at(job_id, until)
+    return True
 
 
 def source_text(output_path: Path, media_dir: Path) -> tuple[str, str]:
@@ -1566,6 +1631,15 @@ def recover(Session: sessionmaker) -> None:
         ]
         lost = unturned[:missing]
         lost_jobs = [ident for name, ident in lost if name == PROCESS]
+        # A job waiting for YouTube gets its turn at its time, not now (see take_turn).
+        wait_until = {
+            job_id: _utc(at)
+            for job_id, at in db.execute(
+                select(Job.id, Job.wait_until).where(
+                    Job.id.in_(lost_jobs), Job.wait_until.is_not(None)
+                )
+            )
+        }
         lost_captions = [ident for name, ident in lost if name == CAPTION]
         lost_drafts = [
             draft_id
@@ -1596,7 +1670,10 @@ def recover(Session: sessionmaker) -> None:
         db.commit()
     for job_id in lost_jobs:
         log.info("queueing job %s again", job_id)
-        process(job_id)
+        if job_id in wait_until and wait_until[job_id] > datetime.now(UTC):
+            turn_at(job_id, wait_until[job_id])
+        else:
+            process(job_id)
     for draft_id in lost_drafts:
         log.info("queueing style draft %s again", draft_id)
         learn_style(draft_id)

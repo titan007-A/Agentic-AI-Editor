@@ -182,6 +182,9 @@ export type Job = {
   trim?: boolean;
   /** Its song, once known, with its label and year; absent from older servers. */
   song?: SongNotice | null;
+  /** Queued but waiting until then: YouTube asked the server to wait (it tries again by
+   * itself). */
+  waiting_until?: string | null;
 };
 
 export type ResearchItem = {
@@ -521,7 +524,15 @@ export type StyleDraft = {
 
 /** Whether downloads can sign in to a site (Instagram, YouTube), since and until when
  * (never the cookies). */
-export type SiteLogin = { set: boolean; since: string | null; until: string | null };
+export type SiteLogin = {
+  set: boolean;
+  since: string | null;
+  until: string | null;
+  /** When the site signed this login out (downloads stopped using it). */
+  signed_out?: string | null;
+  /** YouTube only: until when it asked the server to wait, if it did. */
+  resting_until?: string | null;
+};
 
 /** The TikTok gateway (a second Mac on a VPN, reached by an SSH tunnel), as checked just now. */
 export type TikTokGateway = {

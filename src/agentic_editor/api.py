@@ -96,6 +96,7 @@ from agentic_editor.download import (
     login_state,
     save_login,
     update_ytdlp,
+    youtube_rest,
 )
 from agentic_editor.ffmpeg import probe as ffmpeg_probe
 from agentic_editor.llm import LLMError
@@ -715,6 +716,8 @@ class JobView(BaseModel):
     eta_seconds: int | None = None
     # Its song, once known, and what to know before posting it (strikes.notice).
     song: strikes.Notice | None = None
+    # Queued but waiting until then: YouTube asked this computer to wait (jobs.waiting).
+    waiting_until: datetime | None = None
 
 
 def job_view(
@@ -774,6 +777,7 @@ def job_view(
         unnamed=UNNAMED.findall(job.error or ""),
         eta_seconds=eta_seconds,
         song=strikes.notice(job.song_facts, listed or []),
+        waiting_until=jobs._utc(job.wait_until) if jobs.waiting(job) else None,
     )
 
 
@@ -1170,7 +1174,10 @@ def create_app(
 
         @app.get(url, name=f"get_{name}_login")
         def get_login(_: Admin) -> dict:
-            return login_state(login, settings)
+            state = login_state(login, settings)
+            if login is YOUTUBE:  # until when YouTube asked this computer to wait, if it did
+                state["resting_until"] = youtube_rest()
+            return state
 
         @app.put(url, name=f"set_{name}_login")
         def set_login(body: LoginCookies, me: Admin, session: DB) -> dict:
@@ -2208,9 +2215,11 @@ def create_app(
     @app.delete("/api/jobs/{job_id}")
     def delete_job(job_id: str, account: User, session: DB) -> dict:
         job = find_job(job_id, session, account)
-        if job.status in ("queued", "running"):
+        # One waiting for YouTube isn't being worked on: it may go.
+        waiting = [job.id] if jobs.waiting(job) else []
+        if job.status in ("queued", "running") and not waiting:
             raise HTTPException(409, "the job is still running")
-        cleanup.delete_jobs(session, [job], settings.media_dir)
+        cleanup.delete_jobs(session, [job], settings.media_dir, waiting)
         return {"ok": True}
 
     @app.post("/api/jobs/clear")

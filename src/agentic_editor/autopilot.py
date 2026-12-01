@@ -166,8 +166,9 @@ def link_entries(url: str) -> list[Entry]:
         with tiktok.explained(url), YoutubeDL(tiktok.routed(url, options)) as ydl:
             info = ydl.extract_info(tiktok.link(url), download=False)
     else:
-        with signed_in(options) as options, YoutubeDL(options) as ydl:
-            info = ydl.extract_info(channel_videos(url), download=False)
+        listed = channel_videos(url)
+        with signed_in(options, listed) as options, YoutubeDL(options) as ydl:
+            info = ydl.extract_info(listed, download=False)
     site = info.get("extractor_key") or "web"
     if info.get("_type") != "playlist":
         return [Entry(f"{site}-{info.get('id')}", info.get("title") or url, url)]

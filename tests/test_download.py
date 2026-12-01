@@ -1,3 +1,4 @@
+import itertools
 import re
 import threading
 import time
@@ -77,24 +78,50 @@ def test_a_link_downloaded_before_needs_no_site(tmp_path, site, monkeypatch):
     assert download.fetch("https://x.test/v", tmp_path) == first
 
 
+VIDEO = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+
+
+def test_youtube_links_and_searches_are_told_from_other_sites():
+    for url in (
+        VIDEO,
+        "https://youtu.be/jNQXAC9IVRw",
+        "https://m.youtube.com/shorts/abc",
+        "https://www.youtube.com/@channel/shorts",
+        "ytsearch20:a song",
+        "ytsearch:x",
+    ):
+        assert download.is_youtube(url), url
+    for url in (
+        "https://www.instagram.com/reel/x/",
+        "https://x.com/a/status/1",
+        "https://notyoutube.com/watch?v=1",
+        "https://kick.com/a/clips/b",
+        "a song",
+    ):
+        assert not download.is_youtube(url), url  # fmt: skip
+
+
 def test_yt_dlp_signs_in_with_a_copy_of_the_cookies_file(tmp_path, monkeypatch):
     from agentic_editor.settings import get_settings
 
     cookies = tmp_path / "youtube-cookies.txt"
     cookies.write_text("# Netscape HTTP Cookie File\n")
     monkeypatch.setattr(get_settings(), "cookies_file", cookies)
-    with download.signed_in({"quiet": True}) as options:
+    with download.signed_in({"quiet": True}, VIDEO) as options:
         copy = Path(options["cookiefile"])
         assert copy != cookies and copy.read_text() == cookies.read_text()
         assert options["quiet"]
     assert not copy.exists()  # yt-dlp wrote to its own copy, gone once done
+    # Only YouTube gets the YouTube login.
+    with download.signed_in({"quiet": True}, "https://www.instagram.com/reel/x/") as options:
+        assert "cookiefile" not in options
 
     monkeypatch.setattr(get_settings(), "cookies_file", tmp_path / "gone.txt")
-    with download.signed_in({"quiet": True}) as options:
+    with download.signed_in({"quiet": True}, VIDEO) as options:
         assert "cookiefile" not in options and options["quiet"]  # missing: as without one
     monkeypatch.setattr(get_settings(), "cookies_file", None)
     monkeypatch.setattr(get_settings(), "media_dir", tmp_path / "media")
-    with download.signed_in({"quiet": True}) as options:
+    with download.signed_in({"quiet": True}, VIDEO) as options:
         assert "cookiefile" not in options and options["quiet"]
 
 
@@ -104,9 +131,10 @@ def test_yt_dlp_may_solve_youtube_s_puzzle_in_any_installed_runtime(tmp_path, mo
     monkeypatch.setattr(get_settings(), "cookies_file", None)
     monkeypatch.setattr(get_settings(), "media_dir", tmp_path / "media")
     # yt-dlp turns on only deno by itself; node is what a Mac set up by setup-macos.sh has.
-    with download.signed_in({"quiet": True}) as options:
-        assert set(options["js_runtimes"]) >= {"deno", "node"}
-    with download.signed_in({"js_runtimes": {"bun": {}}}) as options:
+    for url in (VIDEO, "ytsearch5:a song", "https://x.com/a/status/1"):
+        with download.signed_in({"quiet": True}, url) as options:
+            assert set(options["js_runtimes"]) >= {"deno", "node"}
+    with download.signed_in({"js_runtimes": {"bun": {}}}, VIDEO) as options:
         assert options["js_runtimes"] == {"bun": {}}  # the caller's own choice stays
 
 
@@ -133,10 +161,10 @@ def test_a_youtube_login_pasted_on_the_system_page_signs_yt_dlp_in(tmp_path, mon
     assert kept.stat().st_mode & 0o777 == 0o600
     assert "LOGIN_INFO" in kept.read_text() and "__Secure-3PSID" in kept.read_text()
     assert "not-youtube" not in kept.read_text()  # only YouTube's are kept
-    with download.signed_in({"quiet": True}) as options:
+    with download.signed_in({"quiet": True}, VIDEO) as options:
         assert "LOGIN_INFO" in Path(options["cookiefile"]).read_text()
     assert download.forget_login(download.YOUTUBE)["set"] is False
-    with download.signed_in({"quiet": True}) as options:
+    with download.signed_in({"quiet": True}, VIDEO) as options:
         assert "cookiefile" not in options
 
 
@@ -168,35 +196,196 @@ def test_a_youtube_cookies_file_the_settings_name_is_where_the_login_goes(tmp_pa
     assert "LOGIN_INFO" in (tmp_path / "mine.txt").read_text()
 
 
-def test_youtube_asking_to_sign_in_says_what_to_do(tmp_path, monkeypatch):
+BOT = (
+    "ERROR: [youtube] qzAm4LKWkBU: Sign in to confirm you’re not a bot. Use "
+    "--cookies-from-browser or --cookies for the authentication."
+)
+
+
+class Blocked:
+    """yt-dlp while YouTube wants this computer to sign in."""
+
+    calls = 0
+
+    def __init__(self, options):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        pass
+
+    def extract_info(self, url, download=False):
+        Blocked.calls += 1
+        raise yt_dlp.utils.DownloadError(BOT)
+
+
+@pytest.fixture
+def youtube_login(tmp_path, monkeypatch):
     from agentic_editor.settings import get_settings
 
     monkeypatch.setattr(get_settings(), "cookies_file", None)
     monkeypatch.setattr(get_settings(), "media_dir", tmp_path / "media")
+    return tmp_path / "media" / "youtube-cookies.txt"
 
-    class Blocked:
-        def __init__(self, options):
-            pass
 
-        def __enter__(self):
-            return self
+def _rest_over():
+    """As if YouTube's rest had ended (the clock moved on), the checks in a row kept."""
+    download._youtube["until"] = 0.0
 
-        def __exit__(self, *exc):
-            pass
 
-        def extract_info(self, url, download=False):
-            raise yt_dlp.utils.DownloadError(
-                "ERROR: [youtube] qzAm4LKWkBU: Sign in to confirm you’re not a bot. Use "
-                "--cookies-from-browser or --cookies for the authentication."
-            )
-
+def test_youtube_asking_to_sign_in_rests_youtube_and_says_why(tmp_path, youtube_login, monkeypatch):
+    Blocked.calls = 0
     monkeypatch.setattr(yt_dlp, "YoutubeDL", Blocked)
-    with pytest.raises(RuntimeError, match=r"no YouTube login is set up .* on the System page"):
-        download.fetch("https://www.youtube.com/shorts/qzAm4LKWkBU", tmp_path / "sources")
-    # Asked to sign in even signed in: the login is spent.
+    url = "https://www.youtube.com/shorts/qzAm4LKWkBU"
+    before = time.time()
+    with pytest.raises(
+        download.YouTubeBusy, match=r"no YouTube login is set up .*System page"
+    ) as e:
+        download.fetch(url, tmp_path / "sources")
+    rest = e.value.until.timestamp() - before
+    assert download.YOUTUBE_RESTS[0] - 5 < rest < download.YOUTUBE_RESTS[0] + 5
+    assert download.youtube_rest() == e.value.until
+    # While it rests, YouTube isn't asked at all; other sites are.
+    with pytest.raises(download.YouTubeBusy):
+        download.fetch(url, tmp_path / "sources")
+    with pytest.raises(download.YouTubeBusy), download.signed_in({}, "ytsearch5:a song"):
+        pass
+    assert Blocked.calls == 1
+    with download.signed_in({}, "https://www.instagram.com/reel/x/") as options:
+        assert options["js_runtimes"]
+
+    # Asked again after the rest, signed in: it says so, and rests longer.
     download.save_login(download.YOUTUBE, YOUTUBE_COOKIES)
-    with pytest.raises(RuntimeError, match="login has most likely expired"):
-        download.fetch("https://www.youtube.com/shorts/qzAm4LKWkBU", tmp_path / "sources")
+    _rest_over()
+    before = time.time()
+    with pytest.raises(download.YouTubeBusy, match="even signed in with the YouTube login") as e:
+        download.fetch(url, tmp_path / "sources")
+    assert e.value.until.timestamp() - before > download.YOUTUBE_RESTS[1] - 5
+    assert Blocked.calls == 2
+
+
+def test_a_youtube_answer_ends_the_rests_in_a_row(youtube_login):
+    def check():
+        with pytest.raises(download.YouTubeBusy) as e, download.signed_in({}, VIDEO):
+            raise yt_dlp.utils.DownloadError(BOT)
+        return e.value.until.timestamp() - time.time()
+
+    assert check() < download.YOUTUBE_RESTS[0] + 5
+    _rest_over()
+    assert check() > download.YOUTUBE_RESTS[1] - 5
+    _rest_over()
+    assert check() > download.YOUTUBE_RESTS[2] - 5
+    _rest_over()
+    assert check() > download.YOUTUBE_RESTS[2] - 5  # the longest stays the longest
+    _rest_over()
+    with download.signed_in({}, VIDEO):
+        pass  # answered
+    assert check() < download.YOUTUBE_RESTS[0] + 5
+
+
+def test_calls_already_on_their_way_dont_make_the_rest_longer(youtube_login):
+    """A research looks up four videos at once: all four come back with the bot check."""
+    first = download._bot_check()
+    assert download._bot_check() == first
+    assert download._youtube["checks"] == 1
+
+
+def test_youtube_calls_take_turns_and_other_sites_dont_wait(youtube_login, monkeypatch):
+    monkeypatch.setattr(download, "YOUTUBE_GAP", 0.3)
+    starts = []
+
+    def call(url):
+        with download.signed_in({}, url):
+            starts.append((url, time.monotonic()))
+
+    threads = [threading.Thread(target=call, args=(f"{VIDEO}{i}",)) for i in range(4)]
+    began = time.monotonic()
+    for t in threads:
+        t.start()
+    call("https://www.instagram.com/reel/x/")  # not held up by the YouTube calls
+    for t in threads:
+        t.join()
+    youtube = sorted(at for url, at in starts if "youtube" in url)
+    assert all(b - a >= 0.29 for a, b in itertools.pairwise(youtube))
+    instagram = next(at for url, at in starts if "instagram" in url)
+    assert instagram - began < 0.2
+
+
+class Rotating:
+    """yt-dlp signed in: YouTube answers with fresh security cookies (SIDCC), clears one
+    and sets one, and yt-dlp writes its cookies back into the file it was given."""
+
+    def __init__(self, options):
+        self.cookies = Path(options["cookiefile"])
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        text = self.cookies.read_text()
+        text = text.replace("SIDCC\told", "SIDCC\tnew").replace(
+            ".youtube.com\tTRUE\t/\tTRUE\t0\tYSC\tq\n", ""
+        )
+        self.cookies.write_text(text + ".youtube.com\tTRUE\t/\tTRUE\t1830000000\tPREF\tf6\n")
+
+    def extract_info(self, url, download=False):
+        return {"extractor_key": "Youtube", "id": "jNQXAC9IVRw", "title": "Me at the zoo"}
+
+
+ROTATING = YOUTUBE_COOKIES + ".youtube.com\tTRUE\t/\tTRUE\t1830000000\tSIDCC\told\n"
+
+
+def test_youtube_s_fresh_cookies_are_kept_in_the_login(youtube_login, monkeypatch):
+    download.save_login(download.YOUTUBE, ROTATING)
+    pasted = youtube_login.stat().st_mtime
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", Rotating)
+    with download.signed_in({}, VIDEO) as options, yt_dlp.YoutubeDL(options) as ydl:
+        ydl.extract_info(VIDEO)
+    kept = youtube_login.read_text()
+    assert "SIDCC\tnew" in kept and "SIDCC\told" not in kept
+    assert "PREF\tf6" in kept and "\tYSC\t" not in kept
+    assert "LOGIN_INFO\tAFmmF2sw%3Asecret" in kept and "__Secure-3PSID\tg.a000" in kept
+    assert youtube_login.stat().st_mode & 0o777 == 0o600
+    state = download.login_state(download.YOUTUBE)
+    assert abs(state["since"].timestamp() - pasted) < 0.001 and state["signed_out"] is None
+    # The next call sends the fresh ones.
+    with download.signed_in({}, VIDEO) as options:
+        assert "SIDCC\tnew" in Path(options["cookiefile"]).read_text()
+
+
+def test_a_login_youtube_signs_out_is_marked_and_no_longer_sent(youtube_login, monkeypatch):
+    download.save_login(download.YOUTUBE, YOUTUBE_COOKIES)
+    with download.signed_in({}, VIDEO) as options:
+        copy = Path(options["cookiefile"])
+        copy.write_text(copy.read_text().replace("LOGIN_INFO\tAFmmF2sw%3Asecret", "LOGIN_INFO\t"))
+    assert "LOGIN_INFO\tAFmmF2sw%3Asecret" in youtube_login.read_text()  # left as pasted
+    state = download.login_state(download.YOUTUBE)
+    assert state["set"] and state["signed_out"] is not None
+    with download.signed_in({}, VIDEO) as options:
+        assert "cookiefile" not in options
+    signed_out = pytest.raises(download.YouTubeBusy, match="YouTube signed out the YouTube login")
+    with signed_out, download.signed_in({}, VIDEO):
+        raise yt_dlp.utils.DownloadError(BOT)
+    # A fresh login is sent again.
+    assert download.save_login(download.YOUTUBE, YOUTUBE_COOKIES)["signed_out"] is None
+    _rest_over()
+    with download.signed_in({}, VIDEO) as options:
+        assert "cookiefile" in options
+    download.forget_login(download.YOUTUBE)
+    assert not youtube_login.with_name("youtube-cookies.txt.signed-out").exists()
+
+
+def test_a_login_pasted_while_a_call_runs_isnt_overwritten_by_it(youtube_login):
+    download.save_login(download.YOUTUBE, ROTATING)
+    fresh = ROTATING.replace("AFmmF2sw%3Asecret", "AFmmF2sw%3Afresh")
+    with download.signed_in({}, VIDEO) as options:
+        copy = Path(options["cookiefile"])
+        download.save_login(download.YOUTUBE, fresh)
+        copy.write_text(copy.read_text().replace("SIDCC\told", "SIDCC\tnew"))
+    kept = youtube_login.read_text()
+    assert "AFmmF2sw%3Afresh" in kept and "SIDCC\told" in kept
 
 
 SENSITIVE = (
@@ -287,7 +476,9 @@ def test_instagram_cookies_are_checked_before_they_are_kept(instagram):
         '"secure": true, "expirationDate": 1795000000.5}]'
     )
     assert download.save_login(download.INSTAGRAM, exported)["set"]  # a JSON export works too
-    assert download.forget_login(download.INSTAGRAM) == {"set": False, "since": None, "until": None}
+    assert download.forget_login(download.INSTAGRAM) == {
+        "set": False, "since": None, "until": None, "signed_out": None
+    }  # fmt: skip
 
 
 def test_a_reel_refused_to_the_login_too_says_instagrams_reason(tmp_path, instagram, monkeypatch):

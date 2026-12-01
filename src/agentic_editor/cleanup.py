@@ -81,12 +81,16 @@ def job_folders(job: Job, media_dir: Path) -> set[Path]:
     return {f for f in folders if f.is_dir() and _inside(f, outputs)}
 
 
-def delete_jobs(session: Session, jobs: Iterable[Job], media_dir: Path) -> tuple[int, int]:
+def delete_jobs(
+    session: Session, jobs: Iterable[Job], media_dir: Path, waiting: Iterable[str] = ()
+) -> tuple[int, int]:
     """Deletes finished jobs with their videos: (jobs deleted, bytes freed). One still
-    queued or running is left alone."""
+    queued or running is left alone, unless it is in `waiting` (queued only to wait for
+    YouTube, see jobs.waiting: no worker has it)."""
+    waiting = set(waiting)
     count = freed = 0
     for job in jobs:
-        if job.status not in FINISHED:
+        if job.status not in FINISHED and job.id not in waiting:
             continue
         for folder in job_folders(job, media_dir):
             freed += _remove(folder)

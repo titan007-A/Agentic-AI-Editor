@@ -2888,7 +2888,9 @@ def test_only_the_primary_account_sets_the_instagram_login_and_it_is_never_shown
     cookies = ".instagram.com\tTRUE\t/\tTRUE\t1795000000\tsessionid\t123%3Asecret\n"
     url = "/api/system/instagram-login"
 
-    assert boss.get(url).json() == {"set": False, "since": None, "until": None}
+    assert boss.get(url).json() == {
+        "set": False, "since": None, "until": None, "signed_out": None
+    }  # fmt: skip
     assert riya.get(url).status_code == 403
     assert arham.put(url, json={"cookies": cookies}).status_code == 403
     bad = boss.put(url, json={"cookies": ".google.com\tTRUE\t/\tTRUE\t0\tSID\tx" * 2})
@@ -2917,7 +2919,9 @@ def test_only_the_primary_account_sets_the_youtube_login_and_it_is_never_shown(e
     )
     url = "/api/system/youtube-login"
 
-    assert boss.get(url).json() == {"set": False, "since": None, "until": None}
+    assert boss.get(url).json() == {
+        "set": False, "since": None, "until": None, "signed_out": None, "resting_until": None
+    }  # fmt: skip
     assert riya.get(url).status_code == 403
     refused = arham.put(url, json={"cookies": cookies})
     assert refused.status_code == 403 and "YouTube login" in refused.json()["detail"]
@@ -3114,3 +3118,33 @@ def test_a_folder_shared_with_a_client_opens_without_a_login(env, tmp_path):
     assert again != token and anon.get(f"/api/shared/{again}").status_code == 200
     assert client.delete(f"/api/pile-folders/{folder['id']}").status_code == 200
     assert anon.get(f"/api/shared/{again}").status_code == 404
+
+
+def test_a_job_waiting_for_youtube_says_until_when_and_may_be_deleted(env, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from agentic_editor import download
+
+    until = datetime.now(UTC) + timedelta(minutes=20)
+    monkeypatch.setattr(jobs.process, "schedule", lambda args, delay: None, raising=False)
+
+    def turned_away(source, presets, settings, backends, notes, progress, run_id=None):
+        raise download.YouTubeBusy("YouTube asked to confirm it isn't a bot", until)
+
+    env.run = turned_away
+    (job,) = start(env.client)
+    seen = env.client.get(f"/api/jobs/{job['id']}").json()
+    assert seen["status"] == "queued" and seen["stage"] == jobs.WAITING
+    assert abs(datetime.fromisoformat(seen["waiting_until"]).timestamp() - until.timestamp()) < 1
+    # A job simply queued can't go (a worker may take it any moment); one waiting can.
+    with env.sessions() as db:
+        db.add(Job(id="queued1", source="https://x.test/q", presets=["square-1x1"]))
+        db.commit()
+    assert env.client.delete("/api/jobs/queued1").status_code == 409
+    assert env.client.delete(f"/api/jobs/{job['id']}").status_code == 200
+    assert env.client.get(f"/api/jobs/{job['id']}").status_code == 404
+    with env.sessions() as db:
+        assert db.get(Job, "queued1") is not None
+    # YouTube's rest shows on the System page.
+    download._bot_check()
+    assert env.client.get("/api/system/youtube-login").json()["resting_until"] is not None

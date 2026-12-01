@@ -44,7 +44,7 @@ from typing import Literal, NamedTuple
 from pydantic import BaseModel, Field
 
 from agentic_editor import songlist, tiktok
-from agentic_editor.download import signed_in
+from agentic_editor.download import YouTubeBusy, signed_in
 from agentic_editor.llm import LLMError, parse
 from agentic_editor.presets import Preset
 from agentic_editor.settings import get_settings
@@ -1180,8 +1180,9 @@ def _youtube_songs(query: str, count: int) -> list[dict]:
 
     options = {"quiet": True, "no_warnings": True, "extract_flat": "in_playlist"}
     options = {**options, "socket_timeout": 15, "logger": _Quiet()}
-    with signed_in(options) as options, YoutubeDL(options) as ydl:
-        return ydl.extract_info(f"ytsearch{count}:{query}", download=False).get("entries") or []
+    asked = f"ytsearch{count}:{query}"
+    with signed_in(options, asked) as options, YoutubeDL(options) as ydl:
+        return ydl.extract_info(asked, download=False).get("entries") or []
 
 
 def song_query(query: str) -> str:
@@ -1288,24 +1289,34 @@ def _info(url: str) -> dict:
             meta = ydl.extract_info(tiktok.link(url), download=False)
             folder = get_settings().cache_dir / "thumbs"
             return {**meta, "thumbnail": tiktok.keep_picture(ydl, meta, folder)}
-    with signed_in(options) as options, YoutubeDL(options) as ydl:
+    with signed_in(options, url) as options, YoutubeDL(options) as ydl:
         return ydl.extract_info(url, download=False)
 
 
 def look_up(reels: list[Reel], info=_info, workers: int = LOOKUPS) -> None:
     """Fill in each reel's account, caption, likes, comments and date. One Instagram won't
     show without signing in keeps what the search engine said about it. Once the TikTok
-    gateway fails, the TikTok videos left aren't asked (each would wait out its timeout)."""
+    gateway fails, the TikTok videos left aren't asked (each would wait out its timeout);
+    once YouTube asks this computer to wait (download.YouTubeBusy), the YouTube ones left
+    aren't either: they keep what the search said."""
     gateway_down: list[str] = []
+    youtube_resting: list[str] = []
 
     def one(reel: Reel) -> None:
         if reel.on_tiktok and gateway_down:
+            return
+        if reel.youtube and youtube_resting:
             return
         try:
             meta = info(reel.url)
         except Exception as exc:
             if isinstance(exc, tiktok.GatewayError):
                 gateway_down.append(str(exc))
+            if isinstance(exc, YouTubeBusy):
+                if not youtube_resting:
+                    log.info("YouTube asked to wait: its videos aren't looked up (%s)", exc)
+                youtube_resting.append(str(exc))
+                return
             log.info("couldn't look up %s: %s", reel.url, str(exc)[:200])
             # An X post yt-dlp can't read has no video to edit ("No video could be found").
             reel.no_video = reel.on_x
@@ -1407,7 +1418,7 @@ def _channel_shorts(url: str, count: int) -> list[dict]:
 
     options = {"quiet": True, "no_warnings": True, "extract_flat": "in_playlist"}
     options = {**options, "playlistend": count, "logger": _Quiet()}
-    with signed_in(options) as options, YoutubeDL(options) as ydl:
+    with signed_in(options, url) as options, YoutubeDL(options) as ydl:
         return ydl.extract_info(url, download=False).get("entries") or []
 
 

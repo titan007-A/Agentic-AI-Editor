@@ -290,8 +290,9 @@ def search(query: str, count: int = RESULTS) -> list[Candidate]:
     from agentic_editor.download import signed_in
 
     options = {"quiet": True, "no_warnings": True, "extract_flat": True, "skip_download": True}
-    with signed_in(options) as asked_with, YoutubeDL(asked_with) as ydl:
-        info = ydl.extract_info(f"ytsearch{count}:{query}", download=False) or {}
+    asked = f"ytsearch{count}:{query}"
+    with signed_in(options, asked) as asked_with, YoutubeDL(asked_with) as ydl:
+        info = ydl.extract_info(asked, download=False) or {}
     out = []
     for e in info.get("entries") or []:
         if not e or not e.get("id"):
