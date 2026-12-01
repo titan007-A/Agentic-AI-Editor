@@ -481,6 +481,9 @@ MAP_WORDS_OK = (
 )
 MOST_TAGS = 8
 CAPTION_LIMIT = 2200  # Instagram's
+# A caption is a few hundred tokens; a model stuck repeating itself stops here, not after
+# minutes (gemma ran 8192 tokens on one, 2026-12-01).
+CAPTION_TOKENS = 1200
 # A request about the caption itself: the reel's change keeps the person's words for it.
 ABOUT_CAPTION = re.compile(r"\b(caption|description|hashtags?|paragraphs?)\b", re.I)
 
@@ -497,8 +500,9 @@ def _tags(given, plan: Plan, idea: str) -> str:
                        r"countries)\b", " ", plan.title or idea)  # fmt: skip
         words = [*topic.split()[:3], "worldtour"]
     tags: list[str] = list(BASE_TAGS)
-    for word in words:
-        tag = "#" + re.sub(r"[^\w]", "", word.lower().lstrip("#"))
+    # A model may send them all in one string ("#maps #countries ..."), or "#a#b".
+    for word in (w for given in words for w in re.split(r"[\s#,]+", given) if w):
+        tag = "#" + re.sub(r"[^\w]", "", word.lower())
         if len(tag) > 2 and tag not in tags:
             tags.append(tag)
     return " ".join(tags[:MOST_TAGS])
@@ -608,7 +612,12 @@ def other_countries(text: str, plan: Plan, known) -> list[str]:
         words = run.group().split()
         for size in range(min(4, len(words)), 0, -1):
             for at in range(len(words) - size + 1):
-                name = " ".join(words[at : at + size]).strip(".,'’")
+                part = words[at : at + size]
+                # A name starts and ends with a capital: never "and" or "of" alone (the
+                # map knows Andorra by its code, AND).
+                if not (part[0][:1].isupper() and part[-1][:1].isupper()):
+                    continue
+                name = " ".join(part).strip(".,'’")
                 if not known(name) or any(same_country(name, t, known) for t in tour):
                     continue
                 if name not in found and not any(name in f for f in found):
@@ -639,9 +648,10 @@ def describe(llm, plan: Plan, idea: str = "", request: str = "", known=None) -> 
     tags = None
     for _ in range(2):
         try:
-            reply = llm.chat_json(messages, CAPTION_SCHEMA, temperature=0.6)
+            with short_answers(llm, CAPTION_TOKENS):
+                reply = llm.chat_json(messages, CAPTION_SCHEMA, temperature=0.6)
         except LLMError as exc:
-            log.warning("writing the World map caption failed: %s", exc)
+            log.warning("writing the World map caption failed: %s", str(exc)[:200])
             break
         if not isinstance(reply, dict):
             break

@@ -1408,6 +1408,30 @@ def test_a_country_the_tour_doesnt_visit_is_caught_at_the_start_of_a_sentence_to
     assert mapwriter.other_countries(text, map_plan(), on_the_map) == ["Peru"]
     assert mapwriter.other_countries(text, map_plan(), None) == []
 
+    def with_codes(name):  # the map knows Andorra as "AND" too
+        return name.lower() in {"and", "andorra"} or on_the_map(name)
+
+    assert mapwriter.other_countries("France and Italy", map_plan(), with_codes) == []
+
+
+def test_hashtags_sent_as_one_string_are_split():
+    plan = map_plan()
+    tags = mapwriter._tags(["#maps #countries #geography #desserts", "#sweets#food"], plan, "")
+    assert tags == "#maps #countries #geography #desserts #sweets #food"
+
+
+def test_a_caption_answer_is_capped_so_a_stuck_model_stops():
+    class Capped(CaptionModel):
+        max_reply = 8192
+
+        def chat_json(self, messages, schema, temperature=0.3):
+            self.seen = self.max_reply
+            return super().chat_json(messages, schema, temperature)
+
+    model = Capped(GOOD)
+    mapwriter.describe(model, map_plan())
+    assert model.seen == mapwriter.CAPTION_TOKENS and model.max_reply == 8192
+
 
 def test_the_number_of_countries_said_must_be_the_tours():
     plan = map_plan()  # six countries
