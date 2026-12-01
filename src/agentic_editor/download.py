@@ -164,6 +164,8 @@ def signed_in(options: dict, url: str) -> Iterator[dict]:
         return
     _youtube_turn()
     settings = get_settings()
+    if server := settings.pot_provider_url.strip():
+        options = _with_tokens(options, server)
     path = login_path(YOUTUBE, settings)
     try:
         if not path.is_file():
@@ -180,6 +182,33 @@ def signed_in(options: dict, url: str) -> Iterator[dict]:
             raise _busy(_bot_check()) from exc
         raise
     _youtube_answered()
+
+
+# YouTube's own apps send proof-of-origin ("PO") tokens from Google's BotGuard with their
+# requests, and yt-dlp's wiki suggests them where YouTube asks a computer to sign in. yt-dlp
+# takes them from the bgutil server (Settings.pot_provider_url) through its plugin
+# (bgutil-ytdlp-pot-provider): asked for on every call ("always"), not only by the clients
+# that can't do without one. With the server down, yt-dlp warns and goes on without them.
+def _with_tokens(options: dict, server: str) -> dict:
+    args = {site: dict(given) for site, given in (options.get("extractor_args") or {}).items()}
+    args.setdefault("youtube", {}).setdefault("fetch_pot", ["always"])
+    args.setdefault("youtubepot-bgutilhttp", {}).setdefault("base_url", [server.rstrip("/")])
+    return {**options, "extractor_args": args}
+
+
+def token_server(settings=None) -> dict:
+    """The PO token server (see _with_tokens): whether one is set, whether it answers, and
+    its version."""
+    import httpx
+
+    server = (settings or get_settings()).pot_provider_url.strip().rstrip("/")
+    if not server:
+        return {"set": False, "up": False, "version": None}
+    try:
+        reply = httpx.get(f"{server}/ping", timeout=2).json()
+    except (httpx.HTTPError, ValueError):
+        return {"set": True, "up": False, "version": None}
+    return {"set": True, "up": True, "version": (reply or {}).get("version")}
 
 
 # Changes to the YouTube login (see _signed_copy) are made one at a time.

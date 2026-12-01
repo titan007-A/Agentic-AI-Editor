@@ -552,3 +552,57 @@ def test_a_busy_instagram_is_asked_once_more_after_a_pause(tmp_path, instagram, 
     monkeypatch.setattr(download, "INSTAGRAM_PAUSE", 0)
     source = download.fetch("https://www.instagram.com/reel/DdeOTl4M7tx/", tmp_path / "sources")
     assert source.path.read_text() == "video" and tries == [False, False, True]
+
+
+def test_youtube_calls_carry_po_tokens_when_a_token_server_is_set(youtube_login, monkeypatch):
+    from agentic_editor.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "pot_provider_url", "http://127.0.0.1:4416/")
+    with download.signed_in({}, VIDEO) as options:
+        assert options["extractor_args"] == {
+            "youtube": {"fetch_pot": ["always"]},
+            "youtubepot-bgutilhttp": {"base_url": ["http://127.0.0.1:4416"]},
+        }
+    given = {"extractor_args": {"youtube": {"player_client": ["tv"]}}}
+    with download.signed_in(given, "ytsearch5:a song") as options:
+        assert options["extractor_args"]["youtube"] == {
+            "player_client": ["tv"],
+            "fetch_pot": ["always"],
+        }
+    assert given == {"extractor_args": {"youtube": {"player_client": ["tv"]}}}  # left as it was
+    with download.signed_in({}, "https://www.instagram.com/reel/x/") as options:
+        assert "extractor_args" not in options
+    monkeypatch.setattr(get_settings(), "pot_provider_url", "")
+    with download.signed_in({}, VIDEO) as options:
+        assert "extractor_args" not in options
+
+
+def test_the_token_server_says_whether_it_answers(monkeypatch):
+    import httpx
+
+    from agentic_editor.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "pot_provider_url", "")
+    assert download.token_server() == {"set": False, "up": False, "version": None}
+    monkeypatch.setattr(get_settings(), "pot_provider_url", "http://127.0.0.1:4416")
+    asked = []
+
+    def answers(url, timeout):
+        asked.append(url)
+        return httpx.Response(200, json={"version": "2.0.2"}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", answers)
+    assert download.token_server() == {"set": True, "up": True, "version": "2.0.2"}
+    assert asked == ["http://127.0.0.1:4416/ping"]
+
+    def refused(url, timeout):
+        raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(httpx, "get", refused)
+    assert download.token_server() == {"set": True, "up": False, "version": None}
+
+
+def test_the_po_token_plugin_is_installed_for_yt_dlp():
+    import importlib.metadata
+
+    assert importlib.metadata.version("bgutil-ytdlp-pot-provider") == "2.0.2"

@@ -822,6 +822,14 @@ is careful about it:
   before the rest is over). It fails only after 12 hours of trying. A waiting job can be
   deleted.
 
+YouTube's own apps send proof-of-origin ("PO") tokens, made by Google's BotGuard, with
+their requests. With the PO token server (bgutil-ytdlp-pot-provider, GPL-3.0, a separate
+node process: `scripts/setup-pot-provider-mac.sh` installs it as the launchd service
+`com.agentic-editor.pot` on 127.0.0.1:4416 and sets `POT_PROVIDER_URL`), every YouTube call
+asks yt-dlp's plugin for them (`fetch_pot=always`). The System page says whether the server
+answers; when it doesn't, calls go on without tokens. Its version and the plugin's in
+`pyproject.toml` move together.
+
 With a YouTube login, downloads mostly go on signed in while YouTube makes guests wait:
 
 1. In a private window, sign in to YouTube with a spare Google account (YouTube may

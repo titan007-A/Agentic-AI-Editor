@@ -30,6 +30,9 @@ dependencies = [
     "sqlalchemy>=2.0",
     "uvicorn[standard]>=0.32",
     "yt-dlp[default]>=2026.11.23",
+    # yt-dlp's plugin for the PO token server (scripts/setup-pot-provider-mac.sh builds the
+    # server at the same version; keep the two in step).
+    "bgutil-ytdlp-pot-provider==2.0.2",
 ]
 
 [project.optional-dependencies]

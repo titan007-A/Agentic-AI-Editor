@@ -2920,7 +2920,8 @@ def test_only_the_primary_account_sets_the_youtube_login_and_it_is_never_shown(e
     url = "/api/system/youtube-login"
 
     assert boss.get(url).json() == {
-        "set": False, "since": None, "until": None, "signed_out": None, "resting_until": None
+        "set": False, "since": None, "until": None, "signed_out": None, "resting_until": None,
+        "tokens": {"set": False, "up": False, "version": None},
     }  # fmt: skip
     assert riya.get(url).status_code == 403
     refused = arham.put(url, json={"cookies": cookies})
