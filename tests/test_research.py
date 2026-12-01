@@ -189,6 +189,28 @@ def test_a_reel_instagram_wont_show_keeps_what_the_search_said():
     assert not hidden.looked_up and hidden.likes is None and hidden.snippet == "from the engine"
 
 
+def test_once_youtube_asks_to_wait_its_other_videos_arent_asked():
+    """A research looks up a hundred videos: once YouTube asks this computer to wait, the
+    YouTube ones left keep what the search said, and asking them would only lengthen it."""
+    from agentic_editor.download import YouTubeBusy
+
+    shorts = [Reel(f"yt:short{i:05d}", f"https://www.youtube.com/shorts/short{i:05d}", "q")
+              for i in range(5)]  # fmt: skip
+    reel = Reel("AAAAA1", research.reel_url("AAAAA1"), "q")
+    asked = []
+
+    def info(url):
+        asked.append(url)
+        if "youtube" in url:
+            raise YouTubeBusy("not a bot", datetime.now(UTC))
+        return {"uploader": "The Video Attic", "like_count": 2100}
+
+    research.look_up([*shorts, reel], info, workers=1)
+    assert [u for u in asked if "youtube" in u] == [shorts[0].url]
+    assert not any(s.looked_up for s in shorts)
+    assert reel.looked_up and reel.likes == 2100
+
+
 def test_virality_counts_reactions_and_how_fast_they_came():
     old = Reel("A", "", "", likes=10_000, posted=NOW - timedelta(days=1000))
     new = Reel("B", "", "", likes=10_000, posted=NOW - timedelta(days=2))

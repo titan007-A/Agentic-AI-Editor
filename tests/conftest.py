@@ -116,3 +116,16 @@ def all_instagram(monkeypatch):
 
     monkeypatch.setattr(research, "INSTAGRAM_SHOWN", 1.0)
     monkeypatch.setattr(research, "INSTAGRAM_LOOKED_UP", 1.0)
+
+
+@pytest.fixture(autouse=True)
+def youtube_without_turns(monkeypatch):
+    """YouTube calls take turns YOUTUBE_GAP apart and rest after a bot check (download.py):
+    in a test they don't wait, and one test's rest never carries into the next. A test of
+    the turns sets its own gap."""
+    from agentic_editor import download
+
+    monkeypatch.setattr(download, "YOUTUBE_GAP", 0.0)
+    download.reset_youtube()
+    yield
+    download.reset_youtube()

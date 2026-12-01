@@ -86,6 +86,12 @@ def estimates(session: Session, workers: int, now: datetime | None = None) -> di
         own = by.get(tuple(job.presets), overall)
         if own is None:
             continue
+        if job.wait_until is not None:
+            # Waiting for YouTube (jobs.wait_for_youtube): starts no sooner than its time.
+            until = job.wait_until if job.wait_until.tzinfo else job.wait_until.replace(tzinfo=UTC)
+            if until > now:
+                out[job.id] = round((until - now).total_seconds() + own)
+                continue
         slots.sort()
         start = slots[0]
         out[job.id] = round(start + own)

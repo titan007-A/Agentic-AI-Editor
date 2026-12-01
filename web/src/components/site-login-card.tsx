@@ -20,6 +20,10 @@ function day(iso: string | null): string {
     : "";
 }
 
+function clock(iso: string): string {
+  return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
 type Site = {
   key: "instagram" | "youtube";
   name: string;
@@ -27,6 +31,8 @@ type Site = {
   about: ReactNode;
   notSet: string;
   saved: string;
+  /** A step between signing in and exporting, when the site needs one. */
+  beforeExport?: ReactNode;
 };
 
 /**
@@ -88,6 +94,18 @@ function SiteLoginCard({ site, primary }: { site: Site; primary: boolean }) {
               : site.notSet}
           </p>
         )}
+        {login?.set && login.signed_out && (
+          <p className="font-semibold text-destructive" data-testid={`${site.key}-signed-out`}>
+            {site.name} signed this login out on {day(login.signed_out)}: downloads no longer use
+            it. Paste a fresh one.
+          </p>
+        )}
+        {login?.resting_until && (
+          <p data-testid={`${site.key}-resting`}>
+            {site.name} asked this computer to wait until {clock(login.resting_until)}. Its jobs
+            wait and try again by themselves: nothing to do.
+          </p>
+        )}
         {primary ? (
           <>
             <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
@@ -95,9 +113,11 @@ function SiteLoginCard({ site, primary }: { site: Site; primary: boolean }) {
                 In a private window, sign in to {site.name} with a spare account (not your own:{" "}
                 {site.name} may block an account used for downloads).
               </li>
+              {site.beforeExport && <li>{site.beforeExport}</li>}
               <li>
                 Export {site.domain}&apos;s cookies with an extension such as &quot;Get cookies.txt
-                LOCALLY&quot;, and paste them below. Close the window without signing out.
+                LOCALLY&quot;, and paste them below. Close the window without signing out, and
+                don&apos;t open that account in a browser again.
               </li>
             </ol>
             <div className="space-y-1">
@@ -135,9 +155,12 @@ const YOUTUBE: Site = {
   name: "YouTube",
   domain: "youtube.com",
   about:
-    'A computer that looks up many videos is sometimes asked by YouTube to "confirm you\'re not a bot", and then every YouTube download, research lookup and feed check fails until it signs in. With a login here they sign in; it is checked before it is kept.',
-  notSet: "Not set: if YouTube asks this computer to sign in, YouTube downloads fail",
-  saved: "YouTube login saved: retry the YouTube jobs that failed",
+    'When YouTube asks this computer to "confirm you\'re not a bot", YouTube jobs wait and try again by themselves; with a login here they mostly go on signed in. The login keeps the fresh cookies YouTube sends back, as a browser does, so it lasts. It is checked before it is kept.',
+  notSet: "Not set: when YouTube asks this computer to wait, YouTube jobs wait for it",
+  saved: "YouTube login saved",
+  beforeExport: (
+    <>In that same tab, open youtube.com/robots.txt (the only tab open in that window).</>
+  ),
 };
 
 const INSTAGRAM: Site = {

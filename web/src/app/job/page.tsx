@@ -151,7 +151,7 @@ function JobDetail() {
         </div>
         <JobStatus job={now} />
         {job.status === "failed" && <RetryButton job={job} onRetried={setLoaded} />}
-        {!active && (
+        {(!active || job.waiting_until) && (
           <Button
             variant="ghost"
             size="icon"

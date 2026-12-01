@@ -20,6 +20,14 @@ export function JobStatus({ job }: { job: Job }) {
       </Badge>
     );
   }
+  // Waiting for YouTube: queued again by itself, until YouTube lets it ask (job.waiting_until).
+  if (job.stage === "youtube" && job.status !== "done" && job.status !== "failed") {
+    return (
+      <Badge variant="secondary" data-tone="ask">
+        waiting for YouTube
+      </Badge>
+    );
+  }
   const stage = job.stage === "wait" ? "waiting" : job.stage;
   const label = job.status === "running" ? stage : job.status;
   return <Badge variant={VARIANT[job.status]}>{label}</Badge>;

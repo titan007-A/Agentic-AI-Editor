@@ -46,22 +46,210 @@ def _with_cookies(options: dict, path: Path) -> Iterator[dict]:
 # "HTTP Error 403".
 JS_RUNTIMES = ("deno", "node", "bun")
 
+# A video, a channel or playlist page, or a search (yt-dlp's "ytsearch20:...").
+YOUTUBE_LINK = re.compile(
+    r"^(?:ytsearch\w*:|https?://(?:[\w-]+\.)?(?:youtube\.com|youtube-nocookie\.com|youtu\.be)/)",
+    re.I,
+)
+
+
+def is_youtube(url: str) -> bool:
+    return bool(YOUTUBE_LINK.match(url.strip()))
+
+
+# --- YouTube: one careful visitor ---------------------------------------------------------
+
+# A computer that asks YouTube for many videos close together is told to "confirm you're not
+# a bot" and gets nothing for a while: on 2026-12-01 a research looked up about a hundred
+# videos four at a time (some 700 requests in two minutes) and every YouTube download failed
+# for an hour after. So this server's YouTube calls start one at a time, YOUTUBE_GAP apart,
+# and once YouTube asks, none is sent until its rest is over (asking again while it waits
+# only makes the wait longer); one rest after another grows (YOUTUBE_RESTS).
+YOUTUBE_GAP = 2.0  # s between the starts of two YouTube calls
+YOUTUBE_RESTS = (20 * 60, 40 * 60, 60 * 60)  # s without YouTube after the 1st, 2nd, 3rd+ check
+# What YouTube says when it wants this machine signed in before it gives a video.
+BOT_CHECK = "confirm you’re not a bot"
+
+_youtube_lock = threading.Lock()
+_youtube = {"last": 0.0, "until": 0.0, "checks": 0}  # last start (monotonic), rest end (epoch)
+
+
+class YouTubeBusy(RuntimeError):
+    """YouTube asked this computer to "confirm you're not a bot": nothing from YouTube until
+    `until` (see YOUTUBE_RESTS). A job waits for it and tries again (jobs.wait_for_youtube)."""
+
+    def __init__(self, message: str, until: datetime):
+        super().__init__(message)
+        self.until = until
+
+
+def youtube_rest() -> datetime | None:
+    """Until when YouTube is left alone after it asked this computer to wait; None when it
+    may be asked."""
+    until = _youtube["until"]
+    return datetime.fromtimestamp(until, UTC) if until > time.time() else None
+
+
+def reset_youtube() -> None:
+    """Forget the turns and the rest (tests)."""
+    with _youtube_lock:
+        _youtube.update(last=0.0, until=0.0, checks=0)
+
+
+def _busy(until: datetime) -> YouTubeBusy:
+    state = login_state(YOUTUBE)
+    if not state["set"]:
+        why = (
+            "and no YouTube login is set up for downloads (the primary account can add one on "
+            "the System page)"
+        )
+    elif state["signed_out"]:
+        why = (
+            "and YouTube signed out the YouTube login on the System page "
+            f"({state['signed_out'].astimezone():%d %b %H:%M}): a fresh login there gets "
+            "downloads going sooner"
+        )
+    else:
+        why = "even signed in with the YouTube login on the System page"
+    return YouTubeBusy(
+        f'YouTube asked this computer to "confirm you\'re not a bot" {why}. It wants this '
+        f"computer to wait, so YouTube is left alone until {until.astimezone():%H:%M}.",
+        until,
+    )
+
+
+def _youtube_turn() -> None:
+    """Wait for this call's turn (YOUTUBE_GAP after the last one started); YouTubeBusy while
+    YouTube is resting."""
+    with _youtube_lock:
+        if (rest := youtube_rest()) is not None:
+            raise _busy(rest)
+        wait = _youtube["last"] + YOUTUBE_GAP - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _youtube["last"] = time.monotonic()
+
+
+def _bot_check() -> datetime:
+    """YouTube asked to confirm this isn't a bot: rest, longer each time in a row. Calls that
+    were already on their way when the rest began don't make it longer."""
+    with _youtube_lock:
+        if _youtube["until"] <= time.time():
+            rest = YOUTUBE_RESTS[min(_youtube["checks"], len(YOUTUBE_RESTS) - 1)]
+            _youtube["checks"] += 1
+            _youtube["until"] = time.time() + rest
+            log.warning(
+                "YouTube asked this computer to confirm it isn't a bot: no YouTube calls for "
+                "%d minutes",
+                rest // 60,
+            )
+        return datetime.fromtimestamp(_youtube["until"], UTC)
+
+
+def _youtube_answered() -> None:
+    with _youtube_lock:
+        _youtube["checks"] = 0
+
 
 @contextmanager
-def signed_in(options: dict) -> Iterator[dict]:
-    """yt-dlp's `options` for YouTube: the JavaScript runtimes (JS_RUNTIMES), and the
-    YouTube login (pasted on the System page, or the file Settings.cookies_file names),
-    when there is one, as a copy (see _with_cookies)."""
+def signed_in(options: dict, url: str) -> Iterator[dict]:
+    """yt-dlp's `options` for a call about `url`: the JavaScript runtimes (JS_RUNTIMES), and
+    for YouTube (a video, page or search) the YouTube login, when there is one YouTube hasn't
+    signed out, as a copy whose changes come back to it (see _signed_copy). YouTube calls
+    take turns (_youtube_turn); one YouTube answers with its bot check raises YouTubeBusy
+    and rests YouTube."""
     options = {"js_runtimes": {name: {} for name in JS_RUNTIMES}, **options}
-    settings = get_settings()
-    path = login_path(YOUTUBE, settings)
-    if not path.is_file():
-        if settings.cookies_file is not None:
-            log.warning("the cookies file %s isn't there; YouTube may ask to sign in", path)
+    if not is_youtube(url):
         yield options
         return
-    with _with_cookies(options, path) as signed:
-        yield signed
+    _youtube_turn()
+    settings = get_settings()
+    path = login_path(YOUTUBE, settings)
+    try:
+        if not path.is_file():
+            if settings.cookies_file is not None:
+                log.warning("the cookies file %s isn't there; YouTube may ask to sign in", path)
+            yield options
+        elif _signed_out_at(path) is not None:
+            yield options  # a login YouTube signed out would only be turned away
+        else:
+            with _signed_copy(options, path) as signed:
+                yield signed
+    except Exception as exc:
+        if BOT_CHECK in str(exc).replace("'", "’"):
+            raise _busy(_bot_check()) from exc
+        raise
+    _youtube_answered()
+
+
+# Changes to the YouTube login (see _signed_copy) are made one at a time.
+_login_lock = threading.Lock()
+
+
+@contextmanager
+def _signed_copy(options: dict, path: Path) -> Iterator[dict]:
+    """`options` with a copy of the YouTube login at `path` (yt-dlp writes its cookies back
+    when done, and calls run at once would write one file together). YouTube answers every
+    request with fresh security cookies (SIDCC and the like) and yt-dlp puts them in the
+    copy; they are kept in the login afterwards, as a browser keeps them, instead of the
+    pasted ones going out again with every call."""
+    with tempfile.TemporaryDirectory() as folder:
+        copy = Path(folder) / "cookies.txt"
+        with _login_lock:
+            sent = path.read_text(encoding="utf-8")
+        copy.write_text(sent, encoding="utf-8")
+        try:
+            yield {**options, "cookiefile": str(copy)}
+        finally:
+            try:
+                _keep_changes(path, sent, copy)
+            except (OSError, ValueError):
+                log.exception("couldn't keep YouTube's new cookies")
+
+
+def _rows(text: str) -> dict[tuple[str, str, str], list[str]]:
+    """A cookies file's YouTube cookies by (domain, path, name)."""
+    return {(r[0], r[2], r[5]): r for r in _netscape(text) if _of(YOUTUBE.domain, r)}
+
+
+def _signed(rows) -> bool:
+    """yt-dlp's test of a YouTube login: LOGIN_INFO and one of the SAPISIDs set."""
+    set_ = {r[5] for r in rows if r[6]}
+    return all(set_ & set(group) for group in YOUTUBE.needs)
+
+
+def _login_info(rows: dict) -> str:
+    return next((r[6] for (_, _, name), r in rows.items() if name == "LOGIN_INFO"), "")
+
+
+def _keep_changes(path: Path, sent: str, copy: Path) -> None:
+    """Put what YouTube changed in the copy of the login (sent as `sent`) into the login at
+    `path`: cookies set anew, changed or cleared. A login YouTube signed out (LOGIN_INFO
+    cleared) is left as it was and marked signed out (see login_state). A login pasted again
+    while the call ran isn't touched."""
+    before, now = _rows(sent), _rows(copy.read_text(encoding="utf-8"))
+    if not now:
+        return  # yt-dlp wrote nothing back
+    with _login_lock:
+        if not path.is_file():
+            return
+        current = _rows(path.read_text(encoding="utf-8"))
+        if _login_info(current) != _login_info(before):
+            return  # pasted again meanwhile
+        if not _signed(now.values()):
+            _signed_out(path).write_text(datetime.now(UTC).isoformat(), encoding="utf-8")
+            log.warning("YouTube signed out the YouTube login on the System page")
+            return
+        changed = {key: row for key, row in now.items() if before.get(key) != row}
+        gone = [key for key in before if key not in now]
+        if not changed and not gone:
+            return
+        current.update(changed)
+        for key in gone:
+            current.pop(key, None)
+        pasted = path.stat().st_mtime
+        _write_login(path, current.values())
+        os.utime(path, (pasted, pasted))  # "since" stays the day it was pasted
 
 
 # A post's description is kept whole up to the most Instagram allows in a caption, so a
@@ -235,8 +423,17 @@ def save_login(login: Login, text: str, settings=None) -> dict:
             f"no {login.site} sign-in in those cookies (no {names} for {login.domain}): "
             f"export them from {login.domain} while signed in"
         )
-    lines = ["# Netscape HTTP Cookie File", *("\t".join(r) for r in rows)]
     path = login_path(login, settings)
+    with _login_lock:
+        _write_login(path, rows)
+        _signed_out(path).unlink(missing_ok=True)
+    log.info("%s cookies saved for downloads (%d cookies)", login.site, len(rows))
+    return login_state(login, settings)
+
+
+def _write_login(path: Path, rows) -> None:
+    """Cookies written as a cookies.txt only this user can read, whole or not at all."""
+    lines = ["# Netscape HTTP Cookie File", *("\t".join(r) for r in rows)]
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_suffix(".part")
     partial.unlink(missing_ok=True)
@@ -244,21 +441,34 @@ def save_login(login: Login, text: str, settings=None) -> dict:
     with os.fdopen(fd, "w", encoding="utf-8") as out:
         out.write("\n".join(lines) + "\n")
     partial.replace(path)
-    log.info("%s cookies saved for downloads (%d cookies)", login.site, len(rows))
-    return login_state(login, settings)
+
+
+def _signed_out(path: Path) -> Path:
+    """Marks a login the site signed out, with when."""
+    return path.with_name(path.name + ".signed-out")
+
+
+def _signed_out_at(path: Path) -> datetime | None:
+    try:
+        return datetime.fromisoformat(_signed_out(path).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
 
 
 def forget_login(login: Login, settings=None) -> dict:
-    login_path(login, settings).unlink(missing_ok=True)
+    path = login_path(login, settings)
+    path.unlink(missing_ok=True)
+    _signed_out(path).unlink(missing_ok=True)
     return login_state(login, settings)
 
 
 def login_state(login: Login, settings=None) -> dict:
-    """Whether `login`'s cookies are set, since when, and until when the sign-in lasts (the
-    first of its sign-in cookies to expire); never the cookies themselves."""
+    """Whether `login`'s cookies are set, since when, until when the sign-in lasts (the
+    first of its sign-in cookies to expire) and when the site signed it out, if it did;
+    never the cookies themselves."""
     path = login_path(login, settings)
     if not path.is_file():
-        return {"set": False, "since": None, "until": None}
+        return {"set": False, "since": None, "until": None, "signed_out": None}
     since = datetime.fromtimestamp(path.stat().st_mtime, UTC)
     names = {name for group in login.needs for name in group}
     ends = []
@@ -269,7 +479,7 @@ def login_state(login: Login, settings=None) -> dict:
     except OSError:
         pass
     until = datetime.fromtimestamp(min(ends), UTC) if ends else None
-    return {"set": True, "since": since, "until": until}
+    return {"set": True, "since": since, "until": until, "signed_out": _signed_out_at(path)}
 
 
 def _extract(url: str, options: dict, download: bool, signed: bool = False) -> tuple[dict, bool]:
@@ -286,7 +496,7 @@ def _extract(url: str, options: dict, download: bool, signed: bool = False) -> t
     cookies = login_path(INSTAGRAM) if _instagram(url) else None
     if not signed:
         try:
-            with _explained(), signed_in(options) as asked, YoutubeDL(asked) as ydl:
+            with signed_in(options, url) as asked, YoutubeDL(asked) as ydl:
                 return ydl.extract_info(url, download=download), False
         except Exception as exc:
             if cookies is None or not LOGIN_WALL.search(str(exc)):
@@ -312,33 +522,6 @@ def _extract(url: str, options: dict, download: bool, signed: bool = False) -> t
             raise RuntimeError(INSTAGRAM_GATED.format(said=said)) from exc
         if LOGIN_WALL.search(str(exc)):
             raise RuntimeError(INSTAGRAM_EXPIRED) from exc
-        raise
-
-
-# What YouTube says when it wants this machine signed in before it gives a video.
-BOT_CHECK = "confirm you’re not a bot"
-SIGN_IN = (
-    "YouTube is asking this computer to sign in before it gives videos (\"confirm you're "
-    'not a bot"), and no YouTube login is set up for downloads yet, so no YouTube video can '
-    "be downloaded. The primary account can add one on the System page; then tap Retry."
-)
-SIGN_IN_EXPIRED = (
-    'YouTube asked this computer to sign in ("confirm you\'re not a bot") even with the '
-    "YouTube login on the System page: the login has most likely expired or been signed out "
-    "(or YouTube blocked that account). Add fresh cookies there, then tap Retry."
-)
-
-
-@contextmanager
-def _explained() -> Iterator[None]:
-    """yt-dlp's errors, with YouTube's request to sign in said in words an editor can act
-    on (see SIGN_IN)."""
-    try:
-        yield
-    except Exception as exc:
-        if BOT_CHECK in str(exc).replace("'", "’"):
-            signed = login_path(YOUTUBE).is_file()
-            raise RuntimeError(SIGN_IN_EXPIRED if signed else SIGN_IN) from exc
         raise
 
 

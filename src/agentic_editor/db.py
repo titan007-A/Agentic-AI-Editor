@@ -77,6 +77,8 @@ class Job(Base):
     trim: Mapped[bool] = mapped_column(default=True)
     # When a worker took it up: whose turn is next goes by who was served last.
     started_at: Mapped[datetime | None]
+    # Queued but not before then: YouTube asked this computer to wait (jobs.wait_for_youtube).
+    wait_until: Mapped[datetime | None]
     # Who started it; None for jobs from before accounts, which are the admin's.
     owner_id: Mapped[str | None] = mapped_column(String(12), index=True)
     # The song, once the edit or its caption knew it, with its year and label

@@ -807,25 +807,43 @@ missing and others fail with "HTTP Error 403: Forbidden".
 
 ### YouTube asks to sign in
 
-A machine that looks up many videos is sometimes told by YouTube to "confirm you're not a
-bot", and then every YouTube download fails (a newer yt-dlp doesn't help). yt-dlp gets
-past it with the cookies of a browser signed in to YouTube:
+A machine that asks YouTube for many videos close together is told to "confirm you're not
+a bot", and for a while YouTube gives it nothing (a newer yt-dlp doesn't help). The server
+is careful about it:
+
+- YouTube calls (downloads, research lookups and searches, feed checks, song searches)
+  start one at a time, 2 s apart, all of the server's together (`download.YOUTUBE_GAP`).
+- When YouTube asks, nothing goes to YouTube for 20 minutes (40, then 60, when it asks
+  again right after; `download.YOUTUBE_RESTS`): asking while it waits only makes the wait
+  longer. A research leaves the YouTube videos it hasn't looked up yet as the search found
+  them. The System page shows until when YouTube is resting.
+- A job YouTube turns away doesn't fail: it goes back in the queue as "waiting for
+  YouTube" and tries again by itself after 15 minutes (then 30, then every hour, never
+  before the rest is over). It fails only after 12 hours of trying. A waiting job can be
+  deleted.
+
+With a YouTube login, downloads mostly go on signed in while YouTube makes guests wait:
 
 1. In a private window, sign in to YouTube with a spare Google account (YouTube may
-   block an account used this way; don't use your own), open youtube.com, and export its
-   cookies with an extension such as "Get cookies.txt LOCALLY", for youtube.com only.
-   Close the private window without signing out (that would end the login).
+   block an account used this way; don't use your own). In that same tab, open
+   youtube.com/robots.txt, the only tab open in that window, and export its cookies with
+   an extension such as "Get cookies.txt LOCALLY", for youtube.com only. Close the private
+   window without signing out (that would end the login), and don't open that account in
+   a browser again: a browser keeps changing its cookies and YouTube then signs the
+   exported ones out.
 2. Signed in as the primary account, paste them into "YouTube login for downloads" on the
    System page. They are checked (a youtube.com `LOGIN_INFO` and `SAPISID` are needed),
    only youtube.com's are kept, in `media/youtube-cookies.txt` readable by the server's
-   user alone, and other admins see only whether it is set and until when. Then retry the
-   failed jobs; no restart is needed.
+   user alone, and other admins see only whether it is set and until when. No restart is
+   needed.
 
-Every download, research lookup and feed check then uses them. When YouTube asks again
-even so, the job says the login has most likely expired: paste fresh cookies. A file kept
-elsewhere can be named instead with `COOKIES_FILE=` in `.env` (relative to the repository,
-or absolute); the System page then saves to that file. The file is a sign-in: git ignores
-files named `*cookies*.txt`; keep it that way.
+Every YouTube call then uses them. YouTube answers each request with fresh security
+cookies (`SIDCC` and the like); the server keeps them in the login file, as a browser
+does, rather than sending the pasted ones again and again. When YouTube signs the login
+out (it clears `LOGIN_INFO`), the System page says so and calls go on without it until
+fresh cookies are pasted. A file kept elsewhere can be named instead with `COOKIES_FILE=`
+in `.env` (relative to the repository, or absolute); the System page then saves to that
+file. The file is a sign-in: git ignores files named `*cookies*.txt`; keep it that way.
 
 ### TikTok from India
 
