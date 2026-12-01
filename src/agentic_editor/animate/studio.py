@@ -513,12 +513,16 @@ def _song_task(
     say("writing the story")
     with router.planner() as llm:
         planner.roomy(llm)
+        request = task.get("request", "")
         if song is not None:
-            return songwriter.draft(llm, song)
-        if op == "change":
-            return songwriter.change(llm, current, task.get("request", ""))
-        index = int(task.get("scene", 0))
-        return songwriter.redo_moment(llm, current, index, task.get("request", "")), []
+            plan, notes = songwriter.draft(llm, song)
+        elif op == "change":
+            plan, notes = songwriter.change(llm, current, request)
+        else:
+            index = int(task.get("scene", 0))
+            plan, notes = songwriter.redo_moment(llm, current, index, request), []
+        say("writing the post caption")
+        return planner.with_caption(llm, plan, brief.idea, request if op == "change" else ""), notes
 
 
 def _song_of(brief: planner.Brief, part: dict | None, settings: Settings, router, say) -> Song:

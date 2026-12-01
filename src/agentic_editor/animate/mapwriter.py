@@ -19,6 +19,7 @@ import random
 import re
 from contextlib import contextmanager
 
+from agentic_editor.animate import postcaption
 from agentic_editor.animate.plan import (
     MAP_WORDS,
     MAX_COUNTRY_ITEMS,
@@ -453,25 +454,20 @@ CAPTION_GUIDE = """You write the Instagram caption of a World map reel, in Engli
 three short paragraphs, then hashtags.
 - Paragraph 1 (1-2 sentences): what the reel is, its topic and its tour of the world, said
   so people want to watch to the end.
-- Paragraph 2 (2-3 sentences): three or four highlights from the reel itself, never a list
-  of every country: name those countries and what the reel shows for each, spelled and
-  paired exactly as below. You may repeat a fact the reel says; add no other facts, names
-  or numbers.
+- Paragraph 2 (2-3 sentences): the highlights you are given, and only those countries: what
+  the reel shows for each, spelled and paired exactly as below. You may repeat a fact the
+  reel says; add no other facts, names or numbers.
 - Paragraph 3 (1-2 sentences): ask people to answer in the comments (their favourite,
   which one they would try or visit, which country should come next) and to follow for
   more countries.
 - Plain text: no emojis, no hashtags and no quotation marks in the paragraphs.
 - hashtags: 5-8 tags without spaces: #maps #countries #geography, then the topic's own.
 """
-CAPTION_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "paragraphs": {"type": "array", "items": {"type": "string"}, "minItems": 3, "maxItems": 3},
-        "hashtags": {"type": "array", "items": {"type": "string"}, "minItems": 3, "maxItems": 10},
-    },
-    "required": ["paragraphs", "hashtags"],
-}
+CAPTION_SCHEMA = postcaption.SCHEMA
+CAPTION_TOKENS = postcaption.TOKENS
 BASE_TAGS = ("#maps", "#countries", "#geography")
+MOST_TAGS = 8
+HIGHLIGHTS = 4  # countries paragraph 2 is given (gemma named every one when left to choose)
 # Words about the map itself a caption may use though no country is called so (a wrong
 # country is caught by other_countries).
 MAP_WORDS_OK = (
@@ -479,17 +475,20 @@ MAP_WORDS_OK = (
     "North South East West Latin Middle Central Pacific Atlantic Mediterranean Caribbean "
     "Scandinavian Nordic Arctic Oceania Instagram"
 )
-MOST_TAGS = 8
-CAPTION_LIMIT = 2200  # Instagram's
-# A caption is a few hundred tokens; a model stuck repeating itself stops here, not after
-# minutes (gemma ran 8192 tokens on one, 2026-12-01).
-CAPTION_TOKENS = 1200
-# A request about the caption itself: the reel's change keeps the person's words for it.
-ABOUT_CAPTION = re.compile(r"\b(caption|description|hashtags?|paragraphs?)\b", re.I)
+ABOUT_CAPTION = postcaption.ABOUT_CAPTION
 
 
 def _countries(plan: Plan) -> list[Scene]:
     return [s for s in plan.scenes if s.visual.kind == "country" and s.visual.text.strip()]
+
+
+def highlights(plan: Plan, most: int = HIGHLIGHTS) -> list[Scene]:
+    """The countries the caption tells of: spread over the tour, first and last among them."""
+    tour = [s for s in _countries(plan) if s.visual.items]
+    if len(tour) <= most:
+        return tour
+    picks = sorted({round(i * (len(tour) - 1) / (most - 1)) for i in range(most)})
+    return [tour[i] for i in picks]
 
 
 def _tags(given, plan: Plan, idea: str) -> str:
@@ -499,18 +498,7 @@ def _tags(given, plan: Plan, idea: str) -> str:
         topic = re.sub(r"(?i)\b(most|famous|from|every|each|in|the|of|around|world|country|"
                        r"countries)\b", " ", plan.title or idea)  # fmt: skip
         words = [*topic.split()[:3], "worldtour"]
-    tags: list[str] = list(BASE_TAGS)
-    # A model may send them all in one string ("#maps #countries ..."), or "#a#b".
-    for word in (w for given in words for w in re.split(r"[\s#,]+", given) if w):
-        tag = "#" + re.sub(r"[^\w]", "", word.lower())
-        if len(tag) > 2 and tag not in tags:
-            tags.append(tag)
-    return " ".join(tags[:MOST_TAGS])
-
-
-def _paragraph(text: str) -> str:
-    """One paragraph on one line, without hashtags."""
-    return " ".join(re.sub(r"#\w+", " ", str(text)).split())
+    return postcaption.tag_line(words, first=BASE_TAGS, most=MOST_TAGS)
 
 
 # Countries said with "the" in a sentence ("from the United States").
@@ -536,9 +524,8 @@ def made_caption(plan: Plan, idea: str = "", tags=None) -> str:
         f"{topic}: a tour of {len(tour)} countries, from {first} to {last}, each with what it "
         "is best known for."
     )
-    picks = sorted({0, len(tour) // 2, len(tour) - 1})
     shown = []
-    for scene in (tour[i] for i in picks):
+    for scene in highlights(plan, 3):
         names = [i.text for i in scene.visual.items if i.text.strip()][:2]
         if names:
             shown.append(f"{_spoken(scene.visual.text)} with {' and '.join(names)}")
@@ -560,28 +547,24 @@ NUMBER_WORDS = [
 COUNTED = re.compile(
     r"\b(\d+|" + "|".join(NUMBER_WORDS) + r")\s+(?:different\s+)?countries\b", re.I
 )
-
-
-MOST_HIGHLIGHTS = 5  # countries the highlights paragraph may name; more is the whole tour read out
+MOST_HIGHLIGHTS = 5  # countries a paragraph may name; more is the whole tour read out
 
 
 def listed(paragraphs: list[str], plan: Plan) -> list[str]:
     """A paragraph that reads the tour out as a list (more than MOST_HIGHLIGHTS of its
-    countries), and a third paragraph that asks nothing."""
+    countries)."""
     found = []
     for number, paragraph in enumerate(paragraphs, 1):
         plain = paragraph.lower()
-        named = [
-            s.visual.text for s in _countries(plan)
-            if re.search(rf"\b{re.escape(_plain_name(s.visual.text) or s.visual.text.lower())}\b",
-                         plain)
-        ]  # fmt: skip
+        named = []
+        for scene in _countries(plan):
+            name = _plain_name(scene.visual.text) or scene.visual.text.lower()
+            if re.search(rf"\b{re.escape(name)}\b", plain):
+                named.append(scene.visual.text)
         if len(named) > MOST_HIGHLIGHTS:
             found.append(
                 f"paragraph {number} names {len(named)} countries; name only three or four"
             )
-    if len(paragraphs) == 3 and not re.search(r"\?|\bcomment", paragraphs[2], re.I):
-        found.append("the third paragraph must ask people a question for the comments")
     return found
 
 
@@ -626,9 +609,9 @@ def other_countries(text: str, plan: Plan, known) -> list[str]:
 
 
 def describe(llm, plan: Plan, idea: str = "", request: str = "", known=None) -> str:
-    """The post caption for `plan` (see CAPTION_GUIDE): three paragraphs about this reel and
-    its hashtags. `request`: what the person asked of it, if anything; `known`: the map's
-    countries (see other_countries)."""
+    """The post caption for `plan` (see CAPTION_GUIDE, postcaption.write): three
+    paragraphs about this reel and its hashtags. `request`: what the person asked of it, if
+    anything; `known`: the map's countries (see other_countries)."""
     from agentic_editor import caption
 
     tour = _countries(plan)
@@ -639,48 +622,30 @@ def describe(llm, plan: Plan, idea: str = "", request: str = "", known=None) -> 
         idea, plan.title, f"{len(tour)} countries", said, MAP_WORDS_OK,
         *(i.text for s in tour for i in s.visual.items),
     ])  # fmt: skip
+    chosen = ", ".join(s.visual.text for s in highlights(plan))
     user = (
         f"Topic: {idea or plan.title}\nTitle: {plan.title}\nThe reel, {len(tour)} countries, "
-        f"as the voice says them:\n{said}"
+        f"as the voice says them:\n{said}\n\nHighlights for paragraph 2: {chosen}"
         + (f"\n\nThe person asked: {request.strip()}" if request.strip() else "")
     )
-    messages = [{"role": "system", "content": CAPTION_GUIDE}, {"role": "user", "content": user}]
-    tags = None
-    for _ in range(2):
-        try:
-            with short_answers(llm, CAPTION_TOKENS):
-                reply = llm.chat_json(messages, CAPTION_SCHEMA, temperature=0.6)
-        except LLMError as exc:
-            log.warning("writing the World map caption failed: %s", str(exc)[:200])
-            break
-        if not isinstance(reply, dict):
-            break
-        paragraphs = [p for p in map(_paragraph, reply.get("paragraphs") or []) if p]
-        tags = reply.get("hashtags") if isinstance(reply.get("hashtags"), list) else None
+
+    def check(paragraphs: list[str]) -> list[str]:
         text = "\n\n".join(paragraphs)
-        problems: list[str] = []
-        if len(paragraphs) != 3:
-            problems.append("Write exactly three paragraphs.")
-        else:
-            names = caption.unsupported_terms(text, corpus)
-            names += [c for c in other_countries(text, plan, known) if c not in names]
-            if names:
-                problems.append("Not in the reel, leave them out: " + ", ".join(names) + ".")
-            problems += [f"Wrong count: {c}." for c in miscounted(text, plan)]
-            problems += [p[:1].upper() + p[1:] + "." for p in listed(paragraphs, plan)]
-            written = f"{text}\n\n{_tags(tags, plan, idea)}"
-            if not problems and len(written) <= CAPTION_LIMIT:
-                return written
-            if len(written) > CAPTION_LIMIT:
-                problems.append(f"Keep it under {CAPTION_LIMIT} characters.")
-        why = " ".join(problems)
-        log.info("World map caption sent back: %s", why)
-        messages = [
-            *messages,
-            {"role": "assistant", "content": json.dumps(reply, ensure_ascii=False)},
-            {"role": "user", "content": why + " Answer with the whole caption again."},
-        ]
-    return made_caption(plan, idea, tags)
+        problems = []
+        names = caption.unsupported_terms(text, corpus)
+        names += [c for c in other_countries(text, plan, known) if c not in names]
+        if names:
+            problems.append("Not in the reel, leave them out: " + ", ".join(names) + ".")
+        problems += [f"Wrong count: {c}." for c in miscounted(text, plan)]
+        problems += [p[:1].upper() + p[1:] + "." for p in listed(paragraphs, plan)]
+        return problems
+
+    def finish(paragraphs: list[str], tags) -> str:
+        return "\n\n".join(paragraphs) + "\n\n" + _tags(tags, plan, idea)
+
+    return postcaption.write(
+        llm, CAPTION_GUIDE, user, check, finish, lambda tags: made_caption(plan, idea, tags)
+    )
 
 
 def _with_pictures(new: Plan, old: Plan | None) -> Plan:

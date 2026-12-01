@@ -1384,6 +1384,21 @@ def test_the_caption_is_three_english_paragraphs_about_the_reel_then_its_hashtag
     assert model.asked[0][0]["content"] == mapwriter.CAPTION_GUIDE
 
 
+def test_the_model_is_given_highlights_spread_over_the_tour():
+    plan = map_plan()  # six countries
+    picked = [s.visual.text for s in mapwriter.highlights(plan)]
+    assert picked == ["The United States", "France", "Italy", "Japan"]
+    assert [s.visual.text for s in mapwriter.highlights(plan, 3)] == [
+        "The United States", "France", "Japan",
+    ]  # fmt: skip
+    model = CaptionModel(GOOD)
+    mapwriter.describe(model, plan)
+    assert (
+        "Highlights for paragraph 2: The United States, France, Italy, Japan"
+        in (model.asked[0][1]["content"])
+    )
+
+
 def test_a_name_the_reel_doesnt_have_sends_the_caption_back_once():
     made_up = caption_reply(
         "A tour of desserts.", "The tour starts in the United States and visits Brazil too.",
@@ -1482,8 +1497,8 @@ def test_with_no_good_answer_the_caption_is_put_together_from_the_tour():
             "States to Japan, each with what it is best known for."
         )
         assert middle == (
-            "Along the way: The United States with apple pie and brownies, Italy with tiramisu "
-            "and gelato, and Japan with mochi and dorayaki."
+            "Along the way: The United States with apple pie and brownies, France with macarons "
+            "and crème brûlée, and Japan with mochi and dorayaki."
         )
         assert ending.startswith("Which one is your favourite?")
         assert tags.startswith("#maps #countries #geography")
