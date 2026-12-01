@@ -270,8 +270,19 @@ class MapModel(Writer):
         self.iconic = list(iconic)  # the topic's best known things: (country, name)
         self.judged: list[str] = []
         self.checks: list[str] = []  # the check prompts, as asked
+        self.captions: list[list[dict]] = []  # the caption conversations, as asked
 
     def chat_json(self, messages, schema, temperature=0.3):
+        if schema is mapwriter.CAPTION_SCHEMA:
+            self.captions.append(messages)
+            return {
+                "paragraphs": [
+                    "A quick tour of the world.",
+                    "Every country lights up with what it is best known for.",
+                    "Which one is your favourite? Tell us below.",
+                ],
+                "hashtags": ["#maps", "#countries", "#geography", "#desserts"],
+            }
         if schema is mapwriter.CHECK_SCHEMA:
             text = messages[-1]["content"]
             self.checks.append(text)
@@ -352,7 +363,9 @@ def test_the_writers_answer_becomes_a_scene_a_country_from_the_first_frame():
     assert [i.text for i in usa.visual.items] == ["apple pie", "brownies", "cheesecake"]
     assert usa.visual.items[0].art == "a plate of apple pie"
     assert len(plan.scenes) == 6
-    assert mapwriter.to_plan(mapwriter.to_reply(plan), [], plan.voice) == plan
+    # The caption isn't the writer's to write: it comes from the finished tour (describe).
+    again = mapwriter.to_plan(mapwriter.to_reply(plan), [], plan.voice)
+    assert again == plan.model_copy(update={"caption": ""})
 
 
 def test_a_tour_must_name_each_country_once_and_every_card():
@@ -1328,3 +1341,160 @@ def test_markdown_emphasis_never_shows_on_a_card_and_names_the_highlight():
     assert plans.plain("A *truly* famous dish") == "A truly famous dish"
     # A lone star or a multiplication isn't emphasis.
     assert plans.plain("5 * 3 stars and a * on its own") == "5 * 3 stars and a * on its own"
+
+
+class CaptionModel:
+    """The planner model asked only for a caption: its replies in turn, or an error."""
+
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.asked: list[list[dict]] = []
+
+    def chat_json(self, messages, schema, temperature=0.3):
+        assert schema is mapwriter.CAPTION_SCHEMA
+        self.asked.append(messages)
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+def caption_reply(*paragraphs, tags=("#maps", "#countries", "#geography", "#desserts")):
+    return {"paragraphs": list(paragraphs), "hashtags": list(tags)}
+
+
+GOOD = caption_reply(
+    "Six countries, six desserts: a tour of the sweetest spots on the map.",
+    "The United States brings apple pie and Japan ends it with mochi. France has macarons, "
+    "which began in Italy.",
+    "Which one would you try first? Tell us in the comments and follow for more countries.",
+)
+
+
+def test_the_caption_is_three_english_paragraphs_about_the_reel_then_its_hashtags():
+    model = CaptionModel(GOOD)
+    plan = map_plan()
+    text = mapwriter.describe(model, plan, "Most famous desserts from every country")
+    paragraphs = text.split("\n\n")
+    assert len(paragraphs) == 4 and paragraphs[1].startswith("The United States brings")
+    assert paragraphs[3] == "#maps #countries #geography #desserts"
+    asked = model.asked[0][1]["content"]
+    assert "The reel, 6 countries, as the voice says them:" in asked
+    assert "- Japan: Japan has mochi and dorayaki." in asked
+    assert model.asked[0][0]["content"] == mapwriter.CAPTION_GUIDE
+
+
+def test_a_name_the_reel_doesnt_have_sends_the_caption_back_once():
+    made_up = caption_reply(
+        "A tour of desserts.", "The tour starts in the United States and visits Brazil too.",
+        "Which one is your favourite?",
+    )  # fmt: skip
+    model = CaptionModel(made_up, GOOD)
+    text = mapwriter.describe(model, map_plan(), "desserts")
+    said = model.asked[1][-1]["content"]
+    assert len(model.asked) == 2 and "Not in the reel, leave them out: Brazil." in said
+    assert "Brazil" not in text and text.startswith("Six countries")
+
+
+def on_the_map(name):
+    """The map's countries, for a caption's check (maps.find in the studio)."""
+    return name.lower().removeprefix("the ") in {
+        "united states", "uk", "france", "italy", "holland", "japan", "peru", "brazil",
+    }  # fmt: skip
+
+
+def test_a_country_the_tour_doesnt_visit_is_caught_at_the_start_of_a_sentence_too():
+    text = "Peru has ceviche. The tour visits Japan and The United States."
+    assert mapwriter.other_countries(text, map_plan(), on_the_map) == ["Peru"]
+    assert mapwriter.other_countries(text, map_plan(), None) == []
+
+
+def test_the_number_of_countries_said_must_be_the_tours():
+    plan = map_plan()  # six countries
+    assert mapwriter.miscounted("A tour of six countries. Then 6 countries.", plan) == []
+    assert mapwriter.miscounted("Eight different countries, 12 countries.", plan) == [
+        "Eight different countries (the reel has 6)", "12 countries (the reel has 6)",
+    ]  # fmt: skip
+    model = CaptionModel(
+        caption_reply("A tour of nine countries.", "Japan has mochi.", "Which one?"), GOOD
+    )
+    assert mapwriter.describe(model, plan).startswith("Six countries")
+    assert "nine countries (the reel has 6)" in model.asked[1][-1]["content"]
+
+
+def test_highlights_that_read_out_the_whole_tour_are_sent_back():
+    every = "The United States, the UK, France, Italy, Holland and Japan all have desserts."
+    model = CaptionModel(caption_reply("A tour of desserts.", every, "Which one?"), GOOD)
+    assert mapwriter.describe(model, map_plan()).startswith("Six countries")
+    assert (
+        "Paragraph 2 names 6 countries; name only three or four." in model.asked[1][-1]["content"]
+    )
+    # A third paragraph with no question for the comments: sent back too.
+    silent = caption_reply("A tour of desserts.", "Japan has mochi.", "Follow for more.")
+    asks = caption_reply("A tour across Asian and European kitchens.", "Japan has mochi.",
+                         "Tell us your favourite in the comments.")  # fmt: skip
+    assert mapwriter.describe(CaptionModel(asks), map_plan()).startswith("A tour across Asian")
+    model = CaptionModel(silent, GOOD)
+    assert mapwriter.describe(model, map_plan()).startswith("Six countries")
+    assert "The third paragraph must ask people a question" in model.asked[1][-1]["content"]
+
+
+def test_a_put_together_caption_says_the_with_the_countries_that_take_it():
+    tour = [dict(c) for c in TOUR]
+    tour[0] = country("United States", "United States has apple pie.", "apple pie")
+    text = mapwriter.made_caption(map_plan(countries=tour))
+    assert "from the United States to Japan" in text
+    assert "Along the way: the United States with apple pie" in text
+
+
+def test_with_no_good_answer_the_caption_is_put_together_from_the_tour():
+    plan = map_plan()
+    made_up = caption_reply("A tour.", "Peru has ceviche.", "Which one?")
+    for model in (CaptionModel(made_up, made_up), CaptionModel(mapwriter.LLMError("no answer"))):
+        text = mapwriter.describe(model, plan, "desserts", known=on_the_map)
+        opening, middle, ending, tags = text.split("\n\n")
+        assert opening == (
+            "Most Famous Desserts In Every Country: a tour of 6 countries, from The United "
+            "States to Japan, each with what it is best known for."
+        )
+        assert middle == (
+            "Along the way: The United States with apple pie and brownies, Italy with tiramisu "
+            "and gelato, and Japan with mochi and dorayaki."
+        )
+        assert ending.startswith("Which one is your favourite?")
+        assert tags.startswith("#maps #countries #geography")
+    # Two paragraphs only: asked again, then put together.
+    short = CaptionModel(caption_reply("One.", "Two."), caption_reply("One.", "Two."))
+    assert mapwriter.describe(short, plan).startswith("Most Famous Desserts")
+    assert "Write exactly three paragraphs." in short.asked[1][-1]["content"]
+
+
+def test_a_drafts_caption_names_only_what_the_checks_kept():
+    tour = [*TOUR, country("Canada", "Canada has maple syrup.", "maple syrup")]
+    model = MapModel(
+        map_reply(countries=tour), map_reply(countries=tour),
+        wrong=["brownies", "cheesecake", "maple syrup"],
+        refills=[["pecan pie", "brownies", "key lime pie"], []],
+    )  # fmt: skip
+    brief = planner.Brief("Most famous desserts from every country", style="map", length="short")
+    plan, _ = planner.draft(model, brief, [])
+    [asked] = model.captions
+    said = asked[1]["content"]
+    assert "apple pie, pecan pie, and key lime pie" in said
+    assert "brownies" not in said and "Canada" not in said
+    assert plan.caption.startswith("A quick tour of the world.")
+    assert plan.caption.endswith("#maps #countries #geography #desserts")
+
+
+def test_a_change_writes_the_caption_again_and_keeps_what_the_person_asked_of_it():
+    plan = map_plan()
+    model = MapModel(map_reply(), map_reply())
+    brief = planner.Brief("desserts", style="map", length="short")
+    planner.change(model, plan, "swap brownies for cookies", brief)
+    assert "The person asked" not in model.captions[-1][1]["content"]
+    planner.change(model, plan, "make the caption funnier", brief)
+    assert "The person asked: make the caption funnier" in model.captions[-1][1]["content"]
+    redone = planner.redo_scene(
+        MapModel(country("Italy", "Italy has panna cotta.", "panna cotta")), plan, 3
+    )
+    assert redone.caption.startswith("A quick tour of the world.")
