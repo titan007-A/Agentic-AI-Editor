@@ -19,6 +19,7 @@ import random
 import re
 from contextlib import contextmanager
 
+from agentic_editor.animate import postcaption
 from agentic_editor.animate.plan import (
     MAP_WORDS,
     MAX_COUNTRY_ITEMS,
@@ -70,8 +71,6 @@ Write it exactly in this shape:
 - Only things really from that country and famous there. Family-friendly: nothing sexual,
   no drugs, no hate.
 - title: the topic in at most 7 words, title case.
-- caption: one line that makes people comment (e.g. "Which one is your favourite?"), then
-  5-8 hashtags (#maps #countries #geography and the topic's own).
 
 An example of one country (another topic than yours; never copy its words):
 {"country": "Japan", "narration": "Japan has the Shinkansen, the world's first bullet train,
@@ -107,9 +106,8 @@ SCHEMA = {
     "properties": {
         "title": {"type": "string"},
         "countries": {"type": "array", "items": _COUNTRY, "minItems": 4, "maxItems": 20},
-        "caption": {"type": "string"},
     },
-    "required": ["title", "countries", "caption"],
+    "required": ["title", "countries"],
 }
 COUNTRY_SCHEMA = _COUNTRY
 
@@ -442,11 +440,212 @@ def to_reply(plan: Plan) -> dict:
         for s in plan.scenes
         if s.visual.kind == "country"
     ]
-    return {
-        "title": plan.title,
-        "countries": countries,
-        "caption": plan.caption,
-    }
+    return {"title": plan.title, "countries": countries}
+
+
+# ---- the post's caption -----------------------------------------------------------------
+
+# Three short paragraphs about the reel in English, then its hashtags (owner, 2026-12-01:
+# "english mein three paragraphs about the video"). Written from the finished tour, after
+# the checks took things out and put countries in, so it names only what the reel shows:
+# a name or number the reel doesn't have sends it back once; still wrong, or no answer,
+# and the caption is put together from the tour here (made_caption).
+CAPTION_GUIDE = """You write the Instagram caption of a World map reel, in English: exactly
+three short paragraphs, then hashtags.
+- Paragraph 1 (1-2 sentences): what the reel is, its topic and its tour of the world, said
+  so people want to watch to the end.
+- Paragraph 2 (2-3 sentences): the highlights you are given, and only those countries: what
+  the reel shows for each, spelled and paired exactly as below. You may repeat a fact the
+  reel says; add no other facts, names or numbers.
+- Paragraph 3 (1-2 sentences): ask people to answer in the comments (their favourite,
+  which one they would try or visit, which country should come next) and to follow for
+  more countries.
+- Plain text: no emojis, no hashtags and no quotation marks in the paragraphs.
+- hashtags: 5-8 tags without spaces: #maps #countries #geography, then the topic's own.
+"""
+CAPTION_SCHEMA = postcaption.SCHEMA
+CAPTION_TOKENS = postcaption.TOKENS
+BASE_TAGS = ("#maps", "#countries", "#geography")
+MOST_TAGS = 8
+HIGHLIGHTS = 4  # countries paragraph 2 is given (gemma named every one when left to choose)
+# Words about the map itself a caption may use though no country is called so (a wrong
+# country is caught by other_countries).
+MAP_WORDS_OK = (
+    "World Earth Globe Europe European Asia Asian Africa African America American Americas "
+    "North South East West Latin Middle Central Pacific Atlantic Mediterranean Caribbean "
+    "Scandinavian Nordic Arctic Oceania Instagram"
+)
+ABOUT_CAPTION = postcaption.ABOUT_CAPTION
+
+
+def _countries(plan: Plan) -> list[Scene]:
+    return [s for s in plan.scenes if s.visual.kind == "country" and s.visual.text.strip()]
+
+
+def highlights(plan: Plan, most: int = HIGHLIGHTS) -> list[Scene]:
+    """The countries the caption tells of: spread over the tour, first and last among them."""
+    tour = [s for s in _countries(plan) if s.visual.items]
+    if len(tour) <= most:
+        return tour
+    picks = sorted({round(i * (len(tour) - 1) / (most - 1)) for i in range(most)})
+    return [tour[i] for i in picks]
+
+
+def _tags(given, plan: Plan, idea: str) -> str:
+    """BASE_TAGS, then the model's own (or the topic's words), each once."""
+    words = [str(t) for t in given or []]
+    if not words:
+        topic = re.sub(r"(?i)\b(most|famous|from|every|each|in|the|of|around|world|country|"
+                       r"countries)\b", " ", plan.title or idea)  # fmt: skip
+        words = [*topic.split()[:3], "worldtour"]
+    return postcaption.tag_line(words, first=BASE_TAGS, most=MOST_TAGS)
+
+
+# Countries said with "the" in a sentence ("from the United States").
+WITH_THE = re.compile(
+    r"^(United\b|Netherlands|Philippines|Bahamas|Maldives|Gambia|Czech Republic|"
+    r"Dominican Republic|Central African|Solomon|Marshall|Comoros|Seychelles)"
+)
+
+
+def _spoken(name: str) -> str:
+    return f"the {name}" if WITH_THE.match(name) else name
+
+
+def made_caption(plan: Plan, idea: str = "", tags=None) -> str:
+    """Three paragraphs put together from the tour itself (no model): what it is, three of
+    its countries spread over the tour with what they show, and a question."""
+    tour = _countries(plan)
+    if not tour:
+        return plan.caption
+    topic = (plan.title or idea).strip().rstrip(".")
+    first, last = _spoken(tour[0].visual.text), _spoken(tour[-1].visual.text)
+    opening = (
+        f"{topic}: a tour of {len(tour)} countries, from {first} to {last}, each with what it "
+        "is best known for."
+    )
+    shown = []
+    for scene in highlights(plan, 3):
+        names = [i.text for i in scene.visual.items if i.text.strip()][:2]
+        if names:
+            shown.append(f"{_spoken(scene.visual.text)} with {' and '.join(names)}")
+    middle = (
+        "Along the way: " + ", ".join(shown[:-1]) + (", and " if len(shown) > 1 else "")
+        + shown[-1] + "."
+        if shown
+        else f"Every country lights up as the voice names it, from {first} to {last}."
+    )  # fmt: skip
+    ending = "Which one is your favourite? Tell us in the comments, and follow for more countries."
+    return f"{opening}\n\n{middle}\n\n{ending}\n\n{_tags(tags, plan, idea)}"
+
+
+NUMBER_WORDS = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
+    "nineteen", "twenty",
+]  # fmt: skip
+COUNTED = re.compile(
+    r"\b(\d+|" + "|".join(NUMBER_WORDS) + r")\s+(?:different\s+)?countries\b", re.I
+)
+MOST_HIGHLIGHTS = 5  # countries a paragraph may name; more is the whole tour read out
+
+
+def listed(paragraphs: list[str], plan: Plan) -> list[str]:
+    """A paragraph that reads the tour out as a list (more than MOST_HIGHLIGHTS of its
+    countries)."""
+    found = []
+    for number, paragraph in enumerate(paragraphs, 1):
+        plain = paragraph.lower()
+        named = []
+        for scene in _countries(plan):
+            name = _plain_name(scene.visual.text) or scene.visual.text.lower()
+            if re.search(rf"\b{re.escape(name)}\b", plain):
+                named.append(scene.visual.text)
+        if len(named) > MOST_HIGHLIGHTS:
+            found.append(
+                f"paragraph {number} names {len(named)} countries; name only three or four"
+            )
+    return found
+
+
+def miscounted(text: str, plan: Plan) -> list[str]:
+    """ "<n> countries" in the text when the tour has another number of them."""
+    have = len(_countries(plan))
+    wrong = []
+    for said in COUNTED.finditer(text):
+        word = said.group(1).lower()
+        number = int(word) if word.isdigit() else NUMBER_WORDS.index(word)
+        if number != have and said.group() not in wrong:
+            wrong.append(f"{said.group()} (the reel has {have})")
+    return wrong
+
+
+# Words in a row that start with a capital: where a country's name may be.
+CAPITALS = re.compile(r"\b[A-Z][\w'’.-]*(?:\s+(?:of\s+|and\s+)?[A-Z][\w'’.-]*)*")
+
+
+def other_countries(text: str, plan: Plan, known) -> list[str]:
+    """Countries the text names that the tour doesn't visit, by the map (`known`): at the
+    start of a sentence too, where caption.unsupported_terms lets a capital pass."""
+    if known is None:
+        return []
+    tour = [s.visual.text for s in _countries(plan)]
+    found: list[str] = []
+    for run in CAPITALS.finditer(text):
+        words = run.group().split()
+        for size in range(min(4, len(words)), 0, -1):
+            for at in range(len(words) - size + 1):
+                part = words[at : at + size]
+                # A name starts and ends with a capital: never "and" or "of" alone (the
+                # map knows Andorra by its code, AND).
+                if not (part[0][:1].isupper() and part[-1][:1].isupper()):
+                    continue
+                name = " ".join(part).strip(".,'’")
+                if not known(name) or any(same_country(name, t, known) for t in tour):
+                    continue
+                if name not in found and not any(name in f for f in found):
+                    found.append(name)
+    return found
+
+
+def describe(llm, plan: Plan, idea: str = "", request: str = "", known=None) -> str:
+    """The post caption for `plan` (see CAPTION_GUIDE, postcaption.write): three
+    paragraphs about this reel and its hashtags. `request`: what the person asked of it, if
+    anything; `known`: the map's countries (see other_countries)."""
+    from agentic_editor import caption
+
+    tour = _countries(plan)
+    if not tour:
+        return plan.caption
+    said = "\n".join(f"- {s.visual.text}: {s.narration.strip()}" for s in tour)
+    corpus = " ".join([
+        idea, plan.title, f"{len(tour)} countries", said, MAP_WORDS_OK,
+        *(i.text for s in tour for i in s.visual.items),
+    ])  # fmt: skip
+    chosen = ", ".join(s.visual.text for s in highlights(plan))
+    user = (
+        f"Topic: {idea or plan.title}\nTitle: {plan.title}\nThe reel, {len(tour)} countries, "
+        f"as the voice says them:\n{said}\n\nHighlights for paragraph 2: {chosen}"
+        + (f"\n\nThe person asked: {request.strip()}" if request.strip() else "")
+    )
+
+    def check(paragraphs: list[str]) -> list[str]:
+        text = "\n\n".join(paragraphs)
+        problems = []
+        names = caption.unsupported_terms(text, corpus)
+        names += [c for c in other_countries(text, plan, known) if c not in names]
+        if names:
+            problems.append("Not in the reel, leave them out: " + ", ".join(names) + ".")
+        problems += [f"Wrong count: {c}." for c in miscounted(text, plan)]
+        problems += [p[:1].upper() + p[1:] + "." for p in listed(paragraphs, plan)]
+        return problems
+
+    def finish(paragraphs: list[str], tags) -> str:
+        return "\n\n".join(paragraphs) + "\n\n" + _tags(tags, plan, idea)
+
+    return postcaption.write(
+        llm, CAPTION_GUIDE, user, check, finish, lambda tags: made_caption(plan, idea, tags)
+    )
 
 
 def _with_pictures(new: Plan, old: Plan | None) -> Plan:
@@ -1423,6 +1622,7 @@ def draft(
     plan = badges(plan, idea, reply)  # before the check: a count may keep a country bare
     plan, removed = _vetted(llm, plan, idea, checks, known)
     plan = finish(plan, idea, length, reply).model_copy(update={"look": look_of(idea)})
+    plan = plan.model_copy(update={"caption": describe(llm, plan, idea, known=known)})
     return plan, [*removed, *_wrong(plan, length, known)]
 
 
@@ -1469,6 +1669,8 @@ def change(llm, plan: Plan, idea: str, request: str, length: str, known=None, ch
     changed = badges(changed, idea, reply) if ranking(idea) else changed
     changed, removed = _vet_new(llm, changed, plan, idea, checks, known)
     changed = finish(changed, idea, length, reply).model_copy(update={"look": plan.look})
+    asked = request if ABOUT_CAPTION.search(request) else ""
+    changed = changed.model_copy(update={"caption": describe(llm, changed, idea, asked, known)})
     return _with_pictures(changed, plan), [*removed, *left]
 
 
@@ -1526,4 +1728,6 @@ def redo_country(
         )
     scenes = list(plan.scenes)
     scenes[index] = new
-    return _with_pictures(tidy(plan.model_copy(update={"scenes": scenes})), plan)
+    redone = tidy(plan.model_copy(update={"scenes": scenes}))
+    redone = redone.model_copy(update={"caption": describe(llm, redone, idea, known=known)})
+    return _with_pictures(redone, plan)

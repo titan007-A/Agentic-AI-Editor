@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agentic_editor import caption, websearch
-from agentic_editor.animate import mapwriter, voice
+from agentic_editor.animate import mapwriter, postcaption, voice
 from agentic_editor.animate.plan import (
     ACTIONS,
     CATALOGUE,
@@ -425,7 +425,15 @@ def draft(llm, brief: Brief, found: list[Found], known=None, checks=None) -> tup
         return mapwriter.draft(
             llm, brief.idea, brief.length, sources_text(found), sources, voice, known, checks
         )
-    return _write(llm, draft_prompt(brief, found), brief, found, temperature=0.75)
+    plan, left = _write(llm, draft_prompt(brief, found), brief, found, temperature=0.75)
+    return with_caption(llm, plan, brief.idea), left
+
+
+def with_caption(llm, plan: Plan, idea: str, request: str = "") -> Plan:
+    """`plan` with its post caption written from it (postcaption.describe); a request
+    passes on only when it is about the caption."""
+    asked = request if postcaption.ABOUT_CAPTION.search(request or "") else ""
+    return plan.model_copy(update={"caption": postcaption.describe(llm, plan, idea, asked)})
 
 
 def change(
@@ -440,9 +448,10 @@ def change(
     changed, left = _write(
         llm, change_prompt(plan, request, brief.length), keep, found, temperature=0.5
     )
-    return changed.model_copy(
+    changed = changed.model_copy(
         update={"style": plan.style, "voice": plan.voice, "sources": plan.sources}
-    ), left
+    )
+    return with_caption(llm, changed, brief.idea, request), left
 
 
 def redo_scene(
@@ -456,7 +465,7 @@ def redo_scene(
     reply = llm.chat_json(scene_prompt(plan, index, request), SCENE_SCHEMA, temperature=0.8)
     scenes = list(plan.scenes)
     scenes[index] = Scene.model_validate(reply)
-    return tidy(plan.model_copy(update={"scenes": scenes}))
+    return with_caption(llm, tidy(plan.model_copy(update={"scenes": scenes})), idea)
 
 
 def words_note(plan: Plan, length: str) -> str:

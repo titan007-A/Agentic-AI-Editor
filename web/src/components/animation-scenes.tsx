@@ -585,7 +585,7 @@ export function AnimationScenes({
         <Label htmlFor="anim-caption">Post caption</Label>
         <Textarea
           id="anim-caption"
-          rows={4}
+          rows={10}
           value={plan.caption}
           onChange={(e) => onChange({ ...plan, caption: e.target.value })}
         />

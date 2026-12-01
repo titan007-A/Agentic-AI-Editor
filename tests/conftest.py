@@ -129,3 +129,17 @@ def youtube_without_turns(monkeypatch):
     download.reset_youtube()
     yield
     download.reset_youtube()
+
+
+@pytest.fixture(autouse=True)
+def captions_without_the_model(request, monkeypatch):
+    """A post caption is the planner model's last call after a draft or a change
+    (animate/postcaption.py). A test's fake model answers what the test is about, so the
+    caption is put together from the plan instead, unless the test is about captions."""
+    from agentic_editor.animate import postcaption
+
+    if request.module.__name__.endswith(("test_postcaption", "test_animate_map")):
+        return
+    monkeypatch.setattr(postcaption, "write", lambda llm, guide, user, check, finish, fallback: (
+        fallback(None)
+    ))  # fmt: skip

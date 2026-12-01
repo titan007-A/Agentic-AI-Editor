@@ -1299,6 +1299,14 @@ def plan_of(reply: dict, hook: Hook, lines: list[SungLine], edit: SingerEdit,
     return tidy(plan)
 
 
+def _captioned(llm, plan: Plan, request: str = "") -> Plan:
+    """`plan` with its post caption written from it (postcaption.describe)."""
+    from agentic_editor.animate import postcaption
+
+    asked = request if postcaption.ABOUT_CAPTION.search(request or "") else ""
+    return plan.model_copy(update={"caption": postcaption.describe(llm, plan, "", asked)})
+
+
 def _title(hook: Hook) -> str:
     return " - ".join(p for p in (hook.title, hook.artist) if p) or "Singer edit"
 
@@ -1738,10 +1746,12 @@ def run_task(
             say(f"writing the edit ({len(lines)} lines)")
             with router.planner() as llm:
                 reply = write(llm, hook, lines, look, paints)
-            if not reply:
-                notes.append("the writer didn't answer: shots, key words and pictures were "
-                             "chosen by rule")  # fmt: skip
-            plan = plan_of(reply, hook, lines, edit, paints)
+                if not reply:
+                    notes.append("the writer didn't answer: shots, key words and pictures were "
+                                 "chosen by rule")  # fmt: skip
+                plan = plan_of(reply, hook, lines, edit, paints)
+                say("writing the post caption")
+                plan = _captioned(llm, plan)
         elif op in ("change", "scene"):
             assert current is not None and current.singer is not None
             _set(Session, animation_id, status="changing", message="changing it as asked",
@@ -1753,14 +1763,16 @@ def run_task(
             with router.planner() as llm:
                 reply = write(llm, hook, edit.lines, edit.look, paints,
                               task.get("request", ""), current, only)  # fmt: skip
-            if not reply:
-                raise SingerError("the writer didn't answer; try again")
-            plan = plan_of(reply, hook, edit.lines, edit, paints)
-            if only is not None:  # only that scene changes
-                scenes = list(current.scenes)
-                if 0 <= only < len(scenes):
-                    scenes[only] = plan.scenes[only]
-                plan = current.model_copy(update={"scenes": scenes})
+                if not reply:
+                    raise SingerError("the writer didn't answer; try again")
+                plan = plan_of(reply, hook, edit.lines, edit, paints)
+                if only is not None:  # only that scene changes
+                    scenes = list(current.scenes)
+                    if 0 <= only < len(scenes):
+                        scenes[only] = plan.scenes[only]
+                    plan = current.model_copy(update={"scenes": scenes})
+                else:
+                    plan = _captioned(llm, plan, task.get("request", ""))
             plan = plan.model_copy(update={"title": current.title if only is not None
                                            else plan.title})  # fmt: skip
         else:  # "voice": put it together as it is

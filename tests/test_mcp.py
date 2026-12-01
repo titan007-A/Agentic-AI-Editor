@@ -587,7 +587,9 @@ def test_posting_needs_the_persons_leave_and_a_confirmation(site, monkeypatch):
             assert posted == {"posted": True, "post_id": "post-1", "channel": "lostcities"}
             ((page, link, caption),) = sent
             assert page == "lostcities" and link.startswith("https://public.example/api/pub/")
-            assert caption == "A city swallowed by sand. #history"
+            # The reel's own caption: written from the reel after its draft (postcaption).
+            assert caption.startswith("The Lost City.") and caption.endswith("#animation #reels")
+            assert len(caption.split("\n\n")) == 4
 
             # The person turns posting off again on the Animations tab.
             key_id = made["connections"][0]["id"]
