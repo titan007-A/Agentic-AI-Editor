@@ -141,5 +141,5 @@ def captions_without_the_model(request, monkeypatch):
     if request.module.__name__.endswith(("test_postcaption", "test_animate_map")):
         return
     monkeypatch.setattr(postcaption, "write", lambda llm, guide, user, check, finish, fallback: (
-        fallback(None)
+        fallback()
     ))  # fmt: skip

@@ -445,13 +445,14 @@ def to_reply(plan: Plan) -> dict:
 
 # ---- the post's caption -----------------------------------------------------------------
 
-# Three short paragraphs about the reel in English, then its hashtags (owner, 2026-12-01:
-# "english mein three paragraphs about the video"). Written from the finished tour, after
-# the checks took things out and put countries in, so it names only what the reel shows:
-# a name or number the reel doesn't have sends it back once; still wrong, or no answer,
-# and the caption is put together from the tour here (made_caption).
+# Three short paragraphs about the reel in English, no hashtags (owner, 2026-12-01:
+# "english mein three paragraphs about the video"; 2026-12-02: "bas hashtags hta de").
+# Written from the finished tour, after the checks took things out and put countries in, so
+# it names only what the reel shows: a name or number the reel doesn't have sends it back
+# once; still wrong, or no answer, and the caption is put together from the tour here
+# (made_caption).
 CAPTION_GUIDE = """You write the Instagram caption of a World map reel, in English: exactly
-three short paragraphs, then hashtags.
+three short paragraphs, nothing else.
 - Paragraph 1 (1-2 sentences): what the reel is, its topic and its tour of the world, said
   so people want to watch to the end.
 - Paragraph 2 (2-3 sentences): the highlights you are given, and only those countries: what
@@ -460,13 +461,10 @@ three short paragraphs, then hashtags.
 - Paragraph 3 (1-2 sentences): ask people to answer in the comments (their favourite,
   which one they would try or visit, which country should come next) and to follow for
   more countries.
-- Plain text: no emojis, no hashtags and no quotation marks in the paragraphs.
-- hashtags: 5-8 tags without spaces: #maps #countries #geography, then the topic's own.
+- Plain text: no emojis, no hashtags and no quotation marks.
 """
 CAPTION_SCHEMA = postcaption.SCHEMA
 CAPTION_TOKENS = postcaption.TOKENS
-BASE_TAGS = ("#maps", "#countries", "#geography")
-MOST_TAGS = 8
 HIGHLIGHTS = 4  # countries paragraph 2 is given (gemma named every one when left to choose)
 # Words about the map itself a caption may use though no country is called so (a wrong
 # country is caught by other_countries).
@@ -491,16 +489,6 @@ def highlights(plan: Plan, most: int = HIGHLIGHTS) -> list[Scene]:
     return [tour[i] for i in picks]
 
 
-def _tags(given, plan: Plan, idea: str) -> str:
-    """BASE_TAGS, then the model's own (or the topic's words), each once."""
-    words = [str(t) for t in given or []]
-    if not words:
-        topic = re.sub(r"(?i)\b(most|famous|from|every|each|in|the|of|around|world|country|"
-                       r"countries)\b", " ", plan.title or idea)  # fmt: skip
-        words = [*topic.split()[:3], "worldtour"]
-    return postcaption.tag_line(words, first=BASE_TAGS, most=MOST_TAGS)
-
-
 # Countries said with "the" in a sentence ("from the United States").
 WITH_THE = re.compile(
     r"^(United\b|Netherlands|Philippines|Bahamas|Maldives|Gambia|Czech Republic|"
@@ -512,7 +500,7 @@ def _spoken(name: str) -> str:
     return f"the {name}" if WITH_THE.match(name) else name
 
 
-def made_caption(plan: Plan, idea: str = "", tags=None) -> str:
+def made_caption(plan: Plan, idea: str = "") -> str:
     """Three paragraphs put together from the tour itself (no model): what it is, three of
     its countries spread over the tour with what they show, and a question."""
     tour = _countries(plan)
@@ -536,7 +524,7 @@ def made_caption(plan: Plan, idea: str = "", tags=None) -> str:
         else f"Every country lights up as the voice names it, from {first} to {last}."
     )  # fmt: skip
     ending = "Which one is your favourite? Tell us in the comments, and follow for more countries."
-    return f"{opening}\n\n{middle}\n\n{ending}\n\n{_tags(tags, plan, idea)}"
+    return f"{opening}\n\n{middle}\n\n{ending}"
 
 
 NUMBER_WORDS = [
@@ -610,7 +598,7 @@ def other_countries(text: str, plan: Plan, known) -> list[str]:
 
 def describe(llm, plan: Plan, idea: str = "", request: str = "", known=None) -> str:
     """The post caption for `plan` (see CAPTION_GUIDE, postcaption.write): three
-    paragraphs about this reel and its hashtags. `request`: what the person asked of it, if
+    paragraphs about this reel. `request`: what the person asked of it, if
     anything; `known`: the map's countries (see other_countries)."""
     from agentic_editor import caption
 
@@ -640,11 +628,11 @@ def describe(llm, plan: Plan, idea: str = "", request: str = "", known=None) -> 
         problems += [p[:1].upper() + p[1:] + "." for p in listed(paragraphs, plan)]
         return problems
 
-    def finish(paragraphs: list[str], tags) -> str:
-        return "\n\n".join(paragraphs) + "\n\n" + _tags(tags, plan, idea)
+    def finish(paragraphs: list[str]) -> str:
+        return "\n\n".join(paragraphs)
 
     return postcaption.write(
-        llm, CAPTION_GUIDE, user, check, finish, lambda tags: made_caption(plan, idea, tags)
+        llm, CAPTION_GUIDE, user, check, finish, lambda: made_caption(plan, idea)
     )
 
 

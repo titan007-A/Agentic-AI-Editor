@@ -1,4 +1,4 @@
-"""Every animation's post caption: three short paragraphs about the reel, then hashtags."""
+"""Every animation's post caption: three short paragraphs about the reel, no hashtags."""
 
 from agentic_editor.animate import planner, postcaption
 from agentic_editor.animate.plan import Plan, Song
@@ -42,12 +42,14 @@ def sung(plan: Plan, title="Koi Apna Hoga", artist="Tony Kakkar") -> Plan:
     return plan.model_copy(update={"song": song})
 
 
-def test_a_reels_caption_is_three_paragraphs_about_it_then_its_hashtags():
-    model = CaptionModel(GOOD)
+def test_a_reels_caption_is_three_paragraphs_about_it_and_no_hashtags():
+    tagged = reply(*GOOD["paragraphs"][:2], GOOD["paragraphs"][2] + " #history #ubar")
+    model = CaptionModel(tagged)
     text = postcaption.describe(model, sample_plan(), "the lost city of Ubar")
     paragraphs = text.split("\n\n")
-    assert len(paragraphs) == 4 and paragraphs[0].startswith("A whole city vanished")
-    assert paragraphs[3] == "#history #lostcity #animation #reels"
+    assert len(paragraphs) == 3 and paragraphs[0].startswith("A whole city vanished")
+    assert "#" not in text  # the owner: "bas hashtags hta de"
+    assert "hashtag" not in postcaption.SCHEMA["properties"]
     system, user = model.asked[0][0]["content"], model.asked[0][1]["content"]
     assert system == postcaption.GUIDE.format(language="English")
     assert "Topic: the lost city of Ubar" in user
@@ -70,13 +72,12 @@ def test_a_name_the_reel_doesnt_have_sends_it_back_then_it_is_put_together():
     said = model.asked[1][-1]["content"]
     assert "Not in the reel, leave them out: Jones, Egypt." in said
     for stuck in (CaptionModel(made_up, made_up), CaptionModel(LLMError("no answer"))):
-        opening, middle, ending, tags = postcaption.describe(stuck, sample_plan()).split("\n\n")
+        opening, middle, ending = postcaption.describe(stuck, sample_plan()).split("\n\n")
         assert opening == "The Lost City."
         assert (
             middle == "A whole city vanished into the desert. In 1992 a satellite found its tracks."
         )
         assert ending.startswith("What do you think? Tell us in the comments")
-        assert tags.endswith("#animation #reels")
 
 
 def test_the_third_paragraph_must_ask_something():
@@ -91,14 +92,11 @@ def test_a_reel_to_a_song_has_the_songs_credit_written_by_us():
         "Kuch rishte waqt se pare hote hain. ✨",
         "Maya walks down her street, and Leo waves hello before she gives him a gift.",
         "Sound on 🎧 | Tag someone who is your safe place. Who came to mind?",
-        tags=["#love #SteveP", "#memories"],
     ))  # fmt: skip
     text = postcaption.describe(model, sung(story_plan()))
-    *paragraphs, credit, tags = text.split("\n\n")
+    *paragraphs, credit = text.split("\n\n")
     assert len(paragraphs) == 3 and credit == "(Song credit: Koi Apna Hoga, Tony Kakkar)"
-    # The song's and singer's tags come from its credit; the model's follow.
-    assert tags.startswith("#koiapnahoga #tonykakkar #love #stevep #memories")
-    assert tags.endswith("#animation #animatedreel #storytelling #reels")
+    assert "#" not in text
     assert model.asked[0][0]["content"] == postcaption.SONG_GUIDE
     assert "The song: Koi Apna Hoga, Tony Kakkar" in model.asked[0][1]["content"]
 
@@ -120,20 +118,18 @@ def test_the_credit_is_the_writers_when_it_wrote_one_and_never_a_videos_credits(
         "caption": "Old times.\n\n(Song credit: Piano Man (Original Mix), Billy Joel)\n\n#x"
     })  # fmt: skip
     assert postcaption.credit(nested) == "(Song credit: Piano Man (Original Mix), Billy Joel)"
-    assert postcaption.song_tags(nested) == ("#pianoman", "#billyjoel")
-    assert postcaption.song_tags(written) == ("#mangalrang", "#arijitsingh", "#shreyaghoshal")
 
 
-def test_a_song_reel_with_no_good_answer_keeps_what_its_writer_wrote():
-    plan = sung(story_plan()).model_copy(update={"caption": "Sath mein hi zindagi hai ❤️"})
-    assert postcaption.describe(CaptionModel(LLMError("x")), plan) == "Sath mein hi zindagi hai ❤️"
-
-
-def test_tags_drop_what_a_model_leaks_into_them_and_end_with_the_base_ones():
-    line = postcaption.tag_line(
-        ["#tastytool_calloftextuser", "#" + "a" * 40, "#reels", "#history"], last=("#reels",)
+def test_a_song_reel_with_no_good_answer_keeps_what_its_writer_wrote_without_hashtags():
+    written = (
+        "Sath mein hi zindagi hai ❤️\n\nSound on 🎧 | Tag someone #love\n\n"
+        "(Song credit: Mangal Rang, Arijit Singh)\n\n#MangalRang #ArijitSingh #animation"
     )
-    assert line == "#history #reels"
+    plan = sung(story_plan()).model_copy(update={"caption": written})
+    assert postcaption.describe(CaptionModel(LLMError("x")), plan) == (
+        "Sath mein hi zindagi hai ❤️\n\nSound on 🎧 | Tag someone\n\n"
+        "(Song credit: Mangal Rang, Arijit Singh)"
+    )
 
 
 def test_a_caption_answer_is_capped_and_never_asked_again_with_more_room():
