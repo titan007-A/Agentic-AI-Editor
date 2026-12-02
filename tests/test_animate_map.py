@@ -1371,13 +1371,13 @@ GOOD = caption_reply(
 )
 
 
-def test_the_caption_is_three_english_paragraphs_about_the_reel_then_its_hashtags():
+def test_the_caption_is_three_english_paragraphs_about_the_reel_and_no_hashtags():
     model = CaptionModel(GOOD)
     plan = map_plan()
     text = mapwriter.describe(model, plan, "Most famous desserts from every country")
     paragraphs = text.split("\n\n")
-    assert len(paragraphs) == 4 and paragraphs[1].startswith("The United States brings")
-    assert paragraphs[3] == "#maps #countries #geography #desserts"
+    assert len(paragraphs) == 3 and paragraphs[1].startswith("The United States brings")
+    assert "#" not in text
     asked = model.asked[0][1]["content"]
     assert "The reel, 6 countries, as the voice says them:" in asked
     assert "- Japan: Japan has mochi and dorayaki." in asked
@@ -1427,12 +1427,6 @@ def test_a_country_the_tour_doesnt_visit_is_caught_at_the_start_of_a_sentence_to
         return name.lower() in {"and", "andorra"} or on_the_map(name)
 
     assert mapwriter.other_countries("France and Italy", map_plan(), with_codes) == []
-
-
-def test_hashtags_sent_as_one_string_are_split():
-    plan = map_plan()
-    tags = mapwriter._tags(["#maps #countries #geography #desserts", "#sweets#food"], plan, "")
-    assert tags == "#maps #countries #geography #desserts #sweets #food"
 
 
 def test_a_caption_answer_is_capped_so_a_stuck_model_stops():
@@ -1491,7 +1485,7 @@ def test_with_no_good_answer_the_caption_is_put_together_from_the_tour():
     made_up = caption_reply("A tour.", "Peru has ceviche.", "Which one?")
     for model in (CaptionModel(made_up, made_up), CaptionModel(mapwriter.LLMError("no answer"))):
         text = mapwriter.describe(model, plan, "desserts", known=on_the_map)
-        opening, middle, ending, tags = text.split("\n\n")
+        opening, middle, ending = text.split("\n\n")
         assert opening == (
             "Most Famous Desserts In Every Country: a tour of 6 countries, from The United "
             "States to Japan, each with what it is best known for."
@@ -1501,7 +1495,7 @@ def test_with_no_good_answer_the_caption_is_put_together_from_the_tour():
             "and crème brûlée, and Japan with mochi and dorayaki."
         )
         assert ending.startswith("Which one is your favourite?")
-        assert tags.startswith("#maps #countries #geography")
+        assert "#" not in text
     # Two paragraphs only: asked again, then put together.
     short = CaptionModel(caption_reply("One.", "Two."), caption_reply("One.", "Two."))
     assert mapwriter.describe(short, plan).startswith("Most Famous Desserts")
@@ -1522,7 +1516,7 @@ def test_a_drafts_caption_names_only_what_the_checks_kept():
     assert "apple pie, pecan pie, and key lime pie" in said
     assert "brownies" not in said and "Canada" not in said
     assert plan.caption.startswith("A quick tour of the world.")
-    assert plan.caption.endswith("#maps #countries #geography #desserts")
+    assert "#" not in plan.caption
 
 
 def test_a_change_writes_the_caption_again_and_keeps_what_the_person_asked_of_it():
