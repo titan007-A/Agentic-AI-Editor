@@ -1,0 +1,12 @@
+# How songs were made: notes in a studio, yellow blocks, to the left.
+font: Montserrat-ExtraBold.ttf
+cover_font: Montserrat-ExtraBold.ttf
+upper: false
+text: "#FFFFFF"
+accent: "#FFD23F"
+mark: box
+align: left
+panel: "#0E0E0E"
+size: 58
+cover_size: 100
+words: 26

@@ -1,0 +1,12 @@
+# Memes: bold, yellow blocks.
+font: Rubik-ExtraBold.ttf
+cover_font: Rubik-ExtraBold.ttf
+upper: false
+text: "#FFFFFF"
+accent: "#FFE600"
+mark: box
+align: center
+panel: "#000000"
+size: 60
+cover_size: 108
+words: 24

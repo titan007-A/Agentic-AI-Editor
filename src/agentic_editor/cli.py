@@ -133,6 +133,60 @@ def _tiktok_gateway(args: argparse.Namespace) -> int:
     return 0 if found["tiktok"] else 1
 
 
+def _carousel(args: argparse.Namespace) -> int:
+    """A story carousel for one of the owner's pages (carousel.py), in media/carousels."""
+    import re
+
+    from agentic_editor import carousel
+    from agentic_editor.router import ModelRouter
+
+    settings = get_settings()
+    router = ModelRouter(settings, detect(settings))
+    faces = None
+    if not args.no_photos:
+        try:
+            faces = carousel.Faces(settings.models_dir)
+        except ImportError:
+            print("no OpenCV here (`uv sync --extra ml`): the carousel is made without photos")
+    try:
+        web = carousel.Web(serper_key=settings.serper_api_key)
+        made = carousel.make(
+            args.singer, args.idea, args.lang, router.planner, web, faces, progress=print
+        )
+    except carousel.CarouselError as exc:
+        print(exc)
+        return 2
+    slug = re.sub(r"[^a-z0-9]+", "-", carousel.norm(f"{args.page} {args.singer} {args.idea}"))[:80]
+    folder = settings.media_dir / "carousels" / slug.strip("-")
+    carousel.write(made, folder, args.page, settings.fonts_dir)
+    print(f"{len(made.kept)} slides kept of {len(made.slides)}, {len(made.photos)} photos")
+    for slide in made.slides:
+        print(
+            f"  {'kept' if slide.kept else 'out '} {slide.text}"
+            + (f"  ({slide.why})" if slide.why else "")
+        )
+    print(f"written to {folder} (read review.txt before posting)")
+    return 0 if made.kept else 1
+
+
+def _carousel_ideas(args: argparse.Namespace) -> int:
+    """Story ideas for a page's singers, from their news and Wikipedia articles."""
+    from agentic_editor import carousel
+    from agentic_editor.router import ModelRouter
+
+    settings = get_settings()
+    router = ModelRouter(settings, detect(settings))
+    try:
+        found = carousel.ideas(args.singers, args.lang, router.planner, carousel.Web(), print)
+    except carousel.CarouselError as exc:
+        print(exc)
+        return 2
+    for n, idea in enumerate(found):
+        print(f"{n}. [{idea['kind']:6}] {idea['singer']}: {idea['idea']}")
+        print(f"     hook: {idea['hook']}  ({idea['why']})")
+    return 0
+
+
 def _presets(args: argparse.Namespace) -> int:
     for name, preset in load_presets(get_settings().presets_dir).items():
         print(
@@ -377,6 +431,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     move.add_argument("old_root", help="where the repository was on the old machine")
     move.set_defaults(handler=_relocate)
+    story = commands.add_parser(
+        "carousel", help="a story carousel (picture post) about a singer, every fact checked"
+    )
+    story.add_argument("singer", help='the singer or band, e.g. "Anna Oxa"')
+    story.add_argument("idea", help='the story, e.g. "her punk debut at Sanremo 1978"')
+    story.add_argument("--page", required=True, help="the Instagram page it is for (its name)")
+    story.add_argument("--lang", default="it", choices=["it", "es", "en", "fr", "pt"])
+    story.add_argument("--no-photos", action="store_true", help="make it without photos")
+    story.set_defaults(handler=_carousel)
+    told = commands.add_parser("carousel-ideas", help="story ideas for a page's singers")
+    told.add_argument("singers", nargs="+", help="the singers that do best on the page")
+    told.add_argument("--lang", default="it", choices=["it", "es", "en", "fr", "pt"])
+    told.set_defaults(handler=_carousel_ideas)
 
     args = parser.parse_args(argv)
     logs.setup(logging.DEBUG if args.verbose else logging.INFO)

@@ -1,0 +1,13 @@
+# Classics before 2000: an old record sleeve, serif on sepia, gold.
+font: SourceSerif4-Bold.ttf
+cover_font: PlayfairDisplay-BoldItalic.ttf
+upper: false
+cover_upper: false
+text: "#F4E9D8"
+accent: "#E8B04B"
+mark: colour
+align: center
+panel: "#17110B"
+size: 60
+cover_size: 112
+words: 26
