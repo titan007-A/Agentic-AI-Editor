@@ -31,15 +31,20 @@ def test_a_slide_is_a_whole_sentence_of_the_source_said_by_a_second_one_too():
         slide = Slide(carousel.slide_text(sentence), sentence)
         return carousel.check(slide, FIRST, SECOND, "Anna Oxa", confirm)
 
-    # A clause the model quoted becomes its whole sentence, which is too long for a slide,
-    # also when the model gave the clause a capital of its own.
+    # A clause the model quoted becomes its whole sentence (whose names the English article
+    # doesn't all have), also when the model gave the clause a capital of its own.
     for clause in (
         "si presenta vestita da punk, con un look androgino",
         "Brano scritto per lei dallo stesso Fossati: si presenta vestita da punk.",
     ):
         widened = judge(clause)
         assert widened.quote.startswith("Il 26 gennaio 1978"), clause
-        assert widened.why == "too long for a slide"
+        assert widened.why.startswith("no second source for: ")
+    # A sentence of more words than a slide holds even in small letters is left out.
+    long = "Anna Oxa " + "canta e balla " * 30 + "a Sanremo."
+    assert carousel.check(Slide(long, long), long, long, "Anna Oxa", never).why == (
+        "too long for a slide"
+    )
     # A quote in the model's own words is the source's sentence it says.
     reworded = judge("Nel 1989 ha vinto il Festival di Sanremo con Ti lascerò")
     assert reworded.text == "Nel 1989 vince il Festival con Ti lascerò."
@@ -207,3 +212,20 @@ def test_a_year_near_the_story_s_counts_and_one_far_from_it_doesn_t():
     assert carousel.of_year({"title": "Sanremo 1979", "page": "", "url": ""}, 1978)
     assert not carousel.of_year({"title": "Sanremo 2023", "page": "", "url": ""}, 1978)
     assert not carousel.of_year({"title": "Sanremo 1979", "page": "", "url": ""}, None)
+
+
+def test_a_long_sentence_gets_smaller_letters_and_still_fits_below_the_face():
+    anton = carousel.fonts_dir() / "Anton-Regular.ttf"
+    *_, big = carousel.fit("NEL 1989 VINCE IL FESTIVAL.", anton, 84)
+    assert big == 84
+    album = (
+        "Lo stesso anno pubblica l'album d'esordio, Oxanna, e il singolo Un'emozione da poco, "
+        "uno dei brani più noti del suo repertorio insieme con altre canzoni come È tutto un "
+        "attimo, Donna con te, Quando nasce un amore, Senza di me, Storie, Senza pietà, Tutti "
+        "i brividi del mondo e Ti lascerò."
+    ).upper()
+    font, lines, size = carousel.fit(album, anton, 84)
+    assert carousel.SMALLEST < size < 84
+    assert " ".join(lines) == album  # every word is on the slide
+    assert all(font.getlength(li) <= carousel.W - 140 for li in lines)
+    assert int(size * 1.08) * len(lines) <= carousel.H * 0.55 - 170

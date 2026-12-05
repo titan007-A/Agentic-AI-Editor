@@ -42,7 +42,6 @@ import html
 import json
 import logging
 import re
-import textwrap
 import time
 import unicodedata
 import urllib.request
@@ -75,7 +74,9 @@ SAME = 0.40  # SFace cosine at which two faces are one person (OpenCV says 0.363
 YOUNG = 0.28  # a face that half-matches today's: maybe the singer decades younger
 ERA_SAME = 0.45  # and to count as the young singer, this close to one taken as them
 NEAR_YEAR = 2  # a picture "of the story's time" says a year within this of it
-MOST_WORDS = 34  # a sentence longer than this is too long for a slide
+# A sentence longer than this is too long for a slide; up to it, the letters get smaller
+# until it fits (fit()).
+MOST_WORDS = 70
 SKIP_SITES = (
     "instagram.",
     "tiktok.",
@@ -87,6 +88,19 @@ SKIP_SITES = (
     "twitter.",
     "threads.",
     "lookaside.",
+    # Stock libraries: their previews carry their watermark across the picture.
+    "alamy.",
+    "gettyimages.",
+    "istockphoto.",
+    "shutterstock.",
+    "dreamstime.",
+    "depositphotos.",
+    "123rf.",
+    "stock.adobe.",
+    "agefotostock.",
+    "bridgemanimages.",
+    "mondadoriportfolio.",
+    "fotoarena.",
 )
 # Sites whose word counts as a second source: newspapers, broadcasters, music magazines and
 # reference sites with an editor.
@@ -583,6 +597,33 @@ def fonts_dir() -> Path:
     return get_settings().fonts_dir
 
 
+SMALLEST = 40  # the smallest letters a slide's words get (Anton, on a 1080-wide slide)
+
+
+def wrap(text: str, font, width: float) -> list[str]:
+    """Words in lines no wider than `width` (a single longer word gets a line of its own)."""
+    lines: list[str] = []
+    for word in text.split():
+        if lines and font.getlength(lines[-1] + " " + word) <= width:
+            lines[-1] += " " + word
+        else:
+            lines.append(word)
+    return lines
+
+
+def fit(text: str, path: Path, size: int, room: float = H * 0.55 - 170, width: float = W - 140):
+    """The biggest letters, from `size` down to SMALLEST, at which the words fit in the
+    bottom `room` of the slide (below the face): a long sentence gets smaller letters
+    rather than being left out. (font, lines, size)."""
+    while True:
+        font = ImageFont.truetype(str(path), size)
+        lines = wrap(text, font, width)
+        fits = all(font.getlength(li) <= width for li in lines)
+        if size <= SMALLEST or (fits and int(size * 1.08) * len(lines) <= room):
+            return font, lines, size
+        size -= 2
+
+
 def draw(
     img, face, text: str, mark: str, cover: bool, handle: str, lang: str, fonts: Path | None = None
 ) -> Image.Image:
@@ -609,25 +650,21 @@ def draw(
         x = int(min(max(cx - W / 2, 0), nw - W))
         y = int(min(max(cy - H * 0.32, 0), nh - H))
         canvas = Image.fromarray(rgb[y : y + H, x : x + W])
+    font, lines, size = fit(text.upper(), fonts / "Anton-Regular.ttf", 118 if cover else 84)
+    step = int(size * 1.08)
+    top = H - 170 - step * len(lines)
+    # The shade darkens from a little above the words down, so a long sentence that
+    # climbs higher stays readable over the picture.
+    start = min(H * 0.45, top - H * 0.12)
     shade = Image.new("L", (1, H))
     for yy in range(H):
-        shade.putpixel((0, yy), int(255 * max(0.0, min(1.0, (yy - H * 0.45) / (H * 0.4))) ** 1.3))
+        shade.putpixel((0, yy), int(255 * max(0.0, min(1.0, (yy - start) / (H * 0.3))) ** 1.3))
     canvas = Image.composite(Image.new("RGB", (W, H), (8, 8, 12)), canvas, shade.resize((W, H)))
     d = ImageDraw.Draw(canvas)
     small = ImageFont.truetype(str(fonts / "Montserrat-ExtraBold.ttf"), 40)
     d.text((110, 92), handle.upper()[:24], font=small, fill="white")
-    size = 118 if cover else 84
-    while True:
-        font = ImageFont.truetype(str(fonts / "Anton-Regular.ttf"), size)
-        lines = textwrap.wrap(text.upper(), width=max(8, int((W - 140) / (size * 0.42))))
-        if size <= 52 or (
-            len(lines) <= 5 and all(d.textlength(li, font=font) <= W - 140 for li in lines)
-        ):
-            break
-        size -= 4
     marks = set(norm(mark).upper().split())
-    step = int(size * 1.08)
-    y = H - 170 - step * len(lines)
+    y = top
     for line in lines:
         x = (W - d.textlength(line, font=font)) / 2
         for word in line.split():
