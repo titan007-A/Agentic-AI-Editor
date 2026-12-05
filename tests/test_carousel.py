@@ -114,12 +114,14 @@ def test_the_singer_of_the_story_s_year_is_learnt_from_pictures_that_say_it():
         picture("Dal 1978 a oggi: i look", TODAY),  # says 1978, shows today's face
         picture("Matia Bazar 1978", OTHER),  # someone else of that year: never
     ]
+    # Three pictures of then: only those ("from 1978 to today" isn't of then, for its face
+    # is today's).
     kept = carousel.choose(pool, [TODAY], cosine, 1978, want=10)
-    titles = [c["title"] for c in kept]
-    assert "Matia Bazar 1978" not in titles and len(kept) == 6
-    # The pictures of then first; "from 1978 to today" isn't of then, for its face is today's.
-    assert [c["era"] for c in kept] == [True, True, True, False, False, False]
-    assert {"Anna Oxa a Sanremo 2023", "Dal 1978 a oggi: i look"} <= set(titles[3:])
+    assert sorted(c["title"] for c in kept) == [
+        "Anna Oxa a Sanremo 1978",
+        "Anna Oxa nel 1979, Festivalbar",
+        "Anna Oxa, 1977",
+    ]
     # Without pictures that say the year, the young face is never learnt: today's only.
     alone = carousel.choose(
         [picture("Anna Oxa", YOUNG), picture("Anna Oxa oggi", TODAY)],
@@ -214,18 +216,55 @@ def test_a_year_near_the_story_s_counts_and_one_far_from_it_doesn_t():
     assert not carousel.of_year({"title": "Sanremo 1979", "page": "", "url": ""}, None)
 
 
-def test_a_long_sentence_gets_smaller_letters_and_still_fits_below_the_face():
-    anton = carousel.fonts_dir() / "Anton-Regular.ttf"
-    *_, big = carousel.fit("NEL 1989 VINCE IL FESTIVAL.", anton, 84)
-    assert big == 84
-    album = (
-        "Lo stesso anno pubblica l'album d'esordio, Oxanna, e il singolo Un'emozione da poco, "
-        "uno dei brani più noti del suo repertorio insieme con altre canzoni come È tutto un "
-        "attimo, Donna con te, Quando nasce un amore, Senza di me, Storie, Senza pietà, Tutti "
-        "i brividi del mondo e Ti lascerò."
-    ).upper()
-    font, lines, size = carousel.fit(album, anton, 84)
-    assert carousel.SMALLEST < size < 84
-    assert " ".join(lines) == album  # every word is on the slide
-    assert all(font.getlength(li) <= carousel.W - 140 for li in lines)
-    assert int(size * 1.08) * len(lines) <= carousel.H * 0.55 - 170
+ALBUM = (
+    "Lo stesso anno pubblica l'album d'esordio, Oxanna, e il singolo Un'emozione da poco, "
+    "uno dei brani più noti del suo repertorio insieme con altre canzoni come È tutto un "
+    "attimo, Donna con te, Quando nasce un amore, Senza di me, Storie, Senza pietà, Tutti "
+    "i brividi del mondo e Ti lascerò."
+)
+
+
+def test_a_long_sentence_goes_on_over_the_next_slide_where_a_clause_ends():
+    assert carousel.pieces("Nel 1989 vince il Festival con Ti lascerò.", 24) == [
+        "Nel 1989 vince il Festival con Ti lascerò."
+    ]
+    runs = carousel.pieces(ALBUM, 24)
+    assert len(runs) == 3
+    assert runs[0].endswith("da poco…") and runs[1].startswith("…uno dei brani")
+    assert runs[1].endswith("Donna con te…") and runs[2].startswith("…Quando nasce")
+    # every word is on a slide, none twice
+    words = " ".join(runs).replace("…", " ").split()
+    assert [w.rstrip(",") for w in words] == [w.rstrip(",") for w in ALBUM.split()]
+    assert all(len(r.split()) <= 24 for r in runs)
+
+
+def test_a_page_s_carousels_keep_its_own_look(tmp_path):
+    (tmp_path / "default.yaml").write_text("accent: '#123456'\n")
+    (tmp_path / "mypage.yaml").write_text("font: Anton-Regular.ttf\nupper: true\nwords: 20\n")
+    mine = carousel.look_for("@MyPage", tmp_path)
+    assert (mine.font, mine.upper, mine.words, mine.accent) == (
+        "Anton-Regular.ttf",
+        True,
+        20,
+        carousel.Look().accent,
+    )
+    assert carousel.look_for("another", tmp_path).accent == "#123456"
+    # every page's file in the repository is a look whose fonts are there
+    for path in (ROOT / "presets" / "carousels").glob("*.yaml"):
+        look = carousel.look_for(path.stem, path.parent)
+        assert (ROOT / "fonts" / look.font).exists() and (ROOT / "fonts" / look.cover_font).exists()
+        assert look.mark in ("colour", "box") and look.align in ("center", "left")
+
+
+def test_a_story_slide_s_words_stay_under_the_picture_of_the_face():
+    import numpy as np
+
+    photo = np.full((1600, 1200, 3), 200, np.uint8)  # a light picture
+    face = (500, 300, 260, 320)  # x, y, w, h in it
+    look = carousel.Look(panel="#000000")
+    slide = carousel.draw(photo, face, ALBUM[:150], "", False, "page", "it", ROOT / "fonts", look)
+    pixels = np.asarray(slide)
+    # the picture fills the top; the bottom, where the words are, is the page's colour
+    assert pixels[60, 540].mean() > 150
+    rows = [y for y in range(carousel.H) if pixels[y, :, :].mean() < 30]
+    assert rows and min(rows) > 600

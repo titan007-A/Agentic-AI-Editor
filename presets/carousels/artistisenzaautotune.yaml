@@ -1,0 +1,11 @@
+# Live voices, Italian: loud capitals, hot pink.
+font: Anton-Regular.ttf
+cover_font: Anton-Regular.ttf
+upper: true
+text: "#FFFFFF"
+accent: "#FF3D8B"
+mark: colour
+align: center
+panel: "#0B0B10"
+size: 70
+words: 24

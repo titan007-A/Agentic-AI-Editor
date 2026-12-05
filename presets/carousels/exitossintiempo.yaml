@@ -1,0 +1,13 @@
+# Timeless hits: big serif headline, coral, words to the left.
+font: SourceSerif4-Semibold.ttf
+cover_font: AbrilFatface-Regular.ttf
+upper: false
+cover_upper: false
+text: "#FFFFFF"
+accent: "#FF7A59"
+mark: colour
+align: left
+panel: "#101820"
+size: 60
+cover_size: 112
+words: 26

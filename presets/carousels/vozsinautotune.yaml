@@ -1,0 +1,11 @@
+# Live voices, Spanish: capitals on cyan blocks.
+font: Anton-Regular.ttf
+cover_font: Anton-Regular.ttf
+upper: true
+text: "#FFFFFF"
+accent: "#2EE6D6"
+mark: box
+align: center
+panel: "#08121A"
+size: 70
+words: 24

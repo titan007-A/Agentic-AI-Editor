@@ -1,0 +1,14 @@
+# The look of a page's story carousels (aiedit carousel --page NAME): a file per page,
+# NAME.yaml; this one for pages without their own. Fonts are files in fonts/.
+font: Montserrat-ExtraBold.ttf
+cover_font: Anton-Regular.ttf
+upper: false
+cover_upper: true
+text: "#FFFFFF"
+accent: "#C86EEB"
+mark: colour
+align: center
+panel: "#0B0B10"
+size: 62
+cover_size: 124
+words: 26

@@ -1,0 +1,12 @@
+# The ocean explained: deep blue, aqua.
+font: Poppins-Bold.ttf
+cover_font: Poppins-Bold.ttf
+upper: false
+text: "#FFFFFF"
+accent: "#3EC6FF"
+mark: colour
+align: left
+panel: "#04131F"
+size: 58
+cover_size: 104
+words: 26

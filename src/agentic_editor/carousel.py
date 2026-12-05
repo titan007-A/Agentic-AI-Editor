@@ -33,7 +33,15 @@ The photos:
   near the story's, with one main face that half-matches today's, and that agree with two
   or more others of them, are the singer then; a picture is then kept by today's face or by
   that one, and pictures of the story's time come first.
-- The crop keeps the face in the top third, above the words.
+- Stock libraries (Alamy, Getty...) are left out too: their previews carry watermarks. When
+  three or more pictures are of the story's time, only those are used.
+
+The slides (write, draw):
+- Each page has its own look, the same on every post: fonts, colours, capitals, how marked
+  words stand out, alignment (presets/carousels/<page>.yaml, Look).
+- The cover is the picture with the headline over its bottom; a story slide is the picture
+  above and the words on the page's colour below it, so the words never cross the face. A
+  sentence too long for one slide goes on over the next ("…"), cut where a clause ends.
 
 Ideas (ideas): for the singers that did best on a page, their news of the last two weeks
 (Google News) and their Wikipedia articles, from which the model proposes stories."""
@@ -69,13 +77,12 @@ ASK = {
     "fr": "Tu connaissais cette histoire ? Dis-le en commentaire.",
     "pt": "Você conhecia essa história? Conte nos comentários.",
 }
-HIGHLIGHT = (200, 110, 235)
 SAME = 0.40  # SFace cosine at which two faces are one person (OpenCV says 0.363)
 YOUNG = 0.28  # a face that half-matches today's: maybe the singer decades younger
 ERA_SAME = 0.45  # and to count as the young singer, this close to one taken as them
 NEAR_YEAR = 2  # a picture "of the story's time" says a year within this of it
-# A sentence longer than this is too long for a slide; up to it, the letters get smaller
-# until it fits (fit()).
+# A sentence longer than this is too long for a carousel; up to it, a long one goes on
+# over the next slides (pieces()).
 MOST_WORDS = 70
 SKIP_SITES = (
     "instagram.",
@@ -582,8 +589,10 @@ def choose(
         if now >= SAME or then >= ERA_SAME:
             c.update(face=box if now >= then else box2, score=max(now, then), now=now, then=then)
             # A page that says the year may show today's face ("from 1978 to today").
-            c["era"] = c["era"] and (not young or then > now + 0.1)
+            c["era"] = c["era"] and (not young or then > now + 0.15)
             kept.append(c)
+    if sum(c["era"] for c in kept) >= 3:  # enough of the story's time: only those
+        kept = [c for c in kept if c["era"]]
     kept.sort(key=lambda c: (c["era"], c["score"] > 0.5, c.get("pixels", 0)), reverse=True)
     return kept[:want]
 
@@ -597,7 +606,74 @@ def fonts_dir() -> Path:
     return get_settings().fonts_dir
 
 
-SMALLEST = 40  # the smallest letters a slide's words get (Anton, on a 1080-wide slide)
+@dataclass
+class Look:
+    """How one page's carousels look, the same on every post: presets/carousels/<page>.yaml
+    (any of these keys; default.yaml for a page without its own file)."""
+
+    font: str = "Montserrat-ExtraBold.ttf"  # a slide's words (a file in fonts/)
+    cover_font: str = "Anton-Regular.ttf"  # the cover's headline
+    upper: bool = False  # the slides' words in capitals
+    cover_upper: bool = True  # the cover's headline in capitals
+    text: str = "#FFFFFF"
+    accent: str = "#C86EEB"  # the cover's marked words, a slide's years and numbers
+    mark: str = "colour"  # how marked words stand out: colour | box (a block of accent)
+    align: str = "center"  # center | left
+    panel: str = "#0B0B10"  # the colour under the words
+    size: int = 62  # a slide's letters at their largest
+    cover_size: int = 124
+    words: int = 26  # most words on one slide: a longer sentence goes on over the next
+
+
+def look_for(page: str, directory: Path | None = None) -> Look:
+    """The page's look from its file (default.yaml when it has none; Look() without both)."""
+    import yaml
+
+    if directory is None:
+        from agentic_editor.settings import get_settings
+
+        directory = get_settings().presets_dir / "carousels"
+    for name in (page.lower().lstrip("@"), "default"):
+        path = directory / f"{name}.yaml"
+        if path.exists():
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            return Look(**{k: v for k, v in data.items() if k in Look.__dataclass_fields__})
+    return Look()
+
+
+def pieces(text: str, most: int) -> list[str]:
+    """A sentence in runs of at most `most` words, one per slide, cut where a clause ends
+    (after a comma, colon or semicolon) nearest an even share; every word is kept, a cut
+    run ends with "…" and the next begins with one."""
+    words = text.split()
+    n = -(-len(words) // most)
+    if n <= 1:
+        return [text]
+    ends = [i + 1 for i, w in enumerate(words[:-1]) if w[-1] in ",;:"]
+    cuts, start = [], 0
+    for k in range(1, n):
+        target = start + round((len(words) - start) / (n - k + 1))
+        near = [e for e in ends if start < e <= start + most and len(words) - e <= most * (n - k)]
+        cut = min(near, key=lambda e: abs(e - target)) if near else target
+        if abs(cut - target) > most // 3:
+            cut = target
+        cuts.append(cut)
+        start = cut
+    runs = [words[a:b] for a, b in zip([0, *cuts], [*cuts, len(words)], strict=True)]
+    out = []
+    for i, run in enumerate(runs):
+        piece = " ".join(run)
+        if i < len(runs) - 1:
+            piece = piece.rstrip(",;:") + "…"
+        if i:
+            piece = "…" + piece
+        out.append(piece)
+    return out
+
+
+def rgb(colour: str) -> tuple[int, int, int]:
+    colour = colour.lstrip("#")
+    return tuple(int(colour[i : i + 2], 16) for i in (0, 2, 4))
 
 
 def wrap(text: str, font, width: float) -> list[str]:
@@ -611,71 +687,138 @@ def wrap(text: str, font, width: float) -> list[str]:
     return lines
 
 
-def fit(text: str, path: Path, size: int, room: float = H * 0.55 - 170, width: float = W - 140):
-    """The biggest letters, from `size` down to SMALLEST, at which the words fit in the
-    bottom `room` of the slide (below the face): a long sentence gets smaller letters
-    rather than being left out. (font, lines, size)."""
+SMALLEST = 44  # the smallest letters a slide's words get, on a 1080-wide slide
+
+
+def fit(text: str, path: Path, size: int, room: float, width: float = W - 160):
+    """The biggest letters, from `size` down to SMALLEST, at which the words fit in
+    `room` pixels of height. (font, lines, size)."""
     while True:
         font = ImageFont.truetype(str(path), size)
         lines = wrap(text, font, width)
         fits = all(font.getlength(li) <= width for li in lines)
-        if size <= SMALLEST or (fits and int(size * 1.08) * len(lines) <= room):
+        if size <= SMALLEST or (fits and int(size * 1.12) * len(lines) <= room):
             return font, lines, size
         size -= 2
 
 
-def draw(
-    img, face, text: str, mark: str, cover: bool, handle: str, lang: str, fonts: Path | None = None
-) -> Image.Image:
-    """One slide: the picture filling it with the face in the top third, a shade, the
-    page's name at the top, the words at the bottom (the cover's bigger, `mark`'s words in
-    colour, "swipe" under them)."""
-    fonts = fonts or fonts_dir()
-    canvas = Image.new("RGB", (W, H), (12, 12, 16))
-    if img is not None:
-        import cv2
+def place(img, face, width: int, height: int, top_room: int, bottom_room: int):
+    """The picture cut to width×height, filling it, the face (x, y, w, h) clear of the
+    `top_room` and `bottom_room` pixels the words and names take: centred in what is left,
+    and when it is bigger than that, its top a little under top_room."""
+    picture = Image.fromarray(img[:, :, ::-1].copy())  # OpenCV's BGR to RGB
+    w, h = picture.size
+    scale = max(width / w, height / h)
+    nw, nh = int(w * scale) + 1, int(h * scale) + 1
+    picture = picture.resize((nw, nh), Image.LANCZOS)
+    if face is None:
+        cx, y0 = nw / 2, nh * 0.12
+    else:
+        fx, fy, fw, fh = (v * scale for v in face[:4])
+        cx = fx + fw / 2
+        free = height - top_room - bottom_room
+        # the face and a little hair above it, in the free band
+        want = fh * 1.25
+        y0 = fy - fh * 0.25 - top_room - max(0.0, (free - want) * 0.4)
+    x = int(min(max(cx - width / 2, 0), nw - width))
+    y = int(min(max(y0, 0), nh - height))
+    return picture.crop((x, y, x + width, y + height))
 
-        rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-        h, w = rgb.shape[:2]
-        scale = max(W / w, H / h)
-        nw, nh = int(w * scale) + 1, int(h * scale) + 1
-        rgb = cv2.resize(
-            rgb, (nw, nh), interpolation=cv2.INTER_LANCZOS4 if scale > 1 else cv2.INTER_AREA
-        )
-        cx, cy = (
-            (nw / 2, nh / 3)
-            if face is None
-            else ((face[0] + face[2] / 2) * scale, (face[1] + face[3] / 2) * scale)
-        )
-        x = int(min(max(cx - W / 2, 0), nw - W))
-        y = int(min(max(cy - H * 0.32, 0), nh - H))
-        canvas = Image.fromarray(rgb[y : y + H, x : x + W])
-    font, lines, size = fit(text.upper(), fonts / "Anton-Regular.ttf", 118 if cover else 84)
-    step = int(size * 1.08)
-    top = H - 170 - step * len(lines)
-    # The shade darkens from a little above the words down, so a long sentence that
-    # climbs higher stays readable over the picture.
-    start = min(H * 0.45, top - H * 0.12)
-    shade = Image.new("L", (1, H))
-    for yy in range(H):
-        shade.putpixel((0, yy), int(255 * max(0.0, min(1.0, (yy - start) / (H * 0.3))) ** 1.3))
-    canvas = Image.composite(Image.new("RGB", (W, H), (8, 8, 12)), canvas, shade.resize((W, H)))
-    d = ImageDraw.Draw(canvas)
-    small = ImageFont.truetype(str(fonts / "Montserrat-ExtraBold.ttf"), 40)
-    d.text((110, 92), handle.upper()[:24], font=small, fill="white")
-    marks = set(norm(mark).upper().split())
-    y = top
+
+def lines_of(d, lines, font, size, colour, accent, marks, mark, align, y, panel):
+    """Draws words line by line from y: marked ones (and, on slides, numbers) in accent,
+    or on a block of it. Returns the y under the last line."""
+    step = int(size * 1.12)
     for line in lines:
-        x = (W - d.textlength(line, font=font)) / 2
+        width = d.textlength(line, font=font)
+        x = 80 if align == "left" else (W - width) / 2
         for word in line.split():
-            colour = HIGHLIGHT if norm(word).upper() in marks else (255, 255, 255)
-            d.text((x, y), word, font=font, fill=colour)
+            marked = any(c.isdigit() for c in word) if marks is None else norm(word) in marks
+            if marked and mark == "box":
+                pad = size * 0.14
+                x += pad * 0.6  # room for the block, clear of the word before
+                # around the letters as they are drawn (fonts differ in where they sit)
+                left, high, right, low = d.textbbox((x, y), word, font=font)
+                d.rounded_rectangle(
+                    (left - pad, high - pad * 0.7, right + pad, low + pad * 0.7),
+                    radius=int(size * 0.12),
+                    fill=accent,
+                )
+                d.text((x, y), word, font=font, fill=panel)
+                x += pad * 0.6
+            else:
+                d.text((x, y), word, font=font, fill=accent if marked else colour)
             x += d.textlength(word + " ", font=font)
         y += step
+    return y
+
+
+def draw(
+    img,
+    face,
+    text: str,
+    mark: str,
+    cover: bool,
+    handle: str,
+    lang: str,
+    fonts: Path | None = None,
+    look: Look | None = None,
+    number: str = "",
+) -> Image.Image:
+    """One slide in the page's look. The cover: the picture filling it, the headline over
+    its bottom (marked words in accent), the swipe word. A story slide: the picture above,
+    the words on the page's colour below it, so they never cross the face; the page's name
+    and the slide's number at the foot."""
+    fonts = fonts or fonts_dir()
+    look = look or Look()
+    panel, colour, accent = rgb(look.panel), rgb(look.text), rgb(look.accent)
+    canvas = Image.new("RGB", (W, H), panel)
+    d = ImageDraw.Draw(canvas)
+    foot = 120  # the page's name and the slide's number
     if cover:
-        swipe = ImageFont.truetype(str(fonts / "Montserrat-ExtraBold.ttf"), 34)
+        headline = text.upper() if look.cover_upper else text
+        font, lines, size = fit(headline, fonts / look.cover_font, look.cover_size, H * 0.34)
+        block = int(size * 1.12) * len(lines)
+        top = H - foot - 30 - block
+        if img is not None:
+            canvas.paste(place(img, face, W, H, 90, H - top + 40), (0, 0))
+        shade = Image.new("L", (1, H))
+        for yy in range(H):
+            t = (yy - (top - H * 0.16)) / (H * 0.2)
+            shade.putpixel((0, yy), int(255 * max(0.0, min(1.0, t)) ** 1.4))
+        canvas = Image.composite(Image.new("RGB", (W, H), panel), canvas, shade.resize((W, H)))
+        d = ImageDraw.Draw(canvas)
+        marks = set(norm(mark).split())
+        lines_of(d, lines, font, size, colour, accent, marks, look.mark, look.align, top, panel)
         said = SWIPE.get(lang, "SWIPE")
-        d.text(((W - d.textlength(said, font=swipe)) / 2, H - 95), said, font=swipe, fill="white")
+        small = ImageFont.truetype(str(fonts / "Montserrat-ExtraBold.ttf"), 32)
+        sw = d.textlength(said, font=small)
+        d.text((W - 80 - 46 - sw, H - foot + 38), said, font=small, fill=accent)
+        ax, ay = W - 80 - 30, H - foot + 58
+        d.line((ax, ay, ax + 30, ay), fill=accent, width=5)
+        d.polygon([(ax + 32, ay), (ax + 18, ay - 11), (ax + 18, ay + 11)], fill=accent)
+    else:
+        words = text.upper() if look.upper else text
+        font, lines, size = fit(words, fonts / look.font, look.size, H * 0.40)
+        block = int(size * 1.12) * len(lines)
+        top = H - foot - block
+        photo_h = top - 40
+        if img is not None:
+            canvas.paste(place(img, face, W, photo_h + 140, 0, 200), (0, 0))
+            fade = Image.new("L", (1, H))
+            for yy in range(H):
+                t = (yy - (photo_h - 160)) / 300
+                fade.putpixel((0, yy), int(255 * max(0.0, min(1.0, t)) ** 1.2))
+            canvas = Image.composite(Image.new("RGB", (W, H), panel), canvas, fade.resize((W, H)))
+            d = ImageDraw.Draw(canvas)
+        lines_of(d, lines, font, size, colour, accent, None, look.mark, look.align, top, panel)
+    small = ImageFont.truetype(str(fonts / "Montserrat-Bold.ttf"), 28)
+    dim = tuple(int(c * 0.6 + p * 0.4) for c, p in zip(colour, panel, strict=True))
+    d.text((80, H - foot + 42), "@" + handle.lstrip("@").lower()[:28], font=small, fill=dim)
+    if number and not cover:
+        d.text(
+            (W - 80 - d.textlength(number, font=small), H - foot + 42), number, font=small, fill=dim
+        )
     return canvas
 
 
@@ -854,12 +997,18 @@ def make(
     return out
 
 
-def write(out: Carousel, folder: Path, handle: str, fonts: Path | None = None) -> list[Path]:
-    """The slides as JPEGs, caption.txt, review.txt (for the owner) and review.json."""
+def write(
+    out: Carousel, folder: Path, handle: str, fonts: Path | None = None, look: Look | None = None
+) -> list[Path]:
+    """The slides as JPEGs (in the page's look), caption.txt, review.txt (for the owner)
+    and review.json."""
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.glob("*.jpg"):
         old.unlink()
-    pages = [(out.cover, out.highlight, True)] + [(s.text, "", False) for s in out.kept]
+    look = look or look_for(handle)
+    pages = [(out.cover, out.highlight, True)] + [
+        (piece, "", False) for s in out.kept for piece in pieces(s.text, look.words)
+    ]
     written = []
     for n, (text, mark, cover) in enumerate(pages):
         photo = out.photos[n % len(out.photos)] if out.photos else None
@@ -872,6 +1021,8 @@ def write(out: Carousel, folder: Path, handle: str, fonts: Path | None = None) -
             handle,
             out.lang,
             fonts,
+            look,
+            f"{n + 1}/{len(pages)}",
         )
         path = folder / f"{n:02d}.jpg"
         image.save(path, quality=92)
