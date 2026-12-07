@@ -56,14 +56,16 @@ export function OutputCard({
   const [open, setOpen] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const { ready, approved, doubts } = readiness(output);
+  const part = output.edl.part;
+  const partName = part ? `-part-${String(part).padStart(2, "0")}` : "";
 
   async function regenerate() {
     if (regenerating) return;
     setRegenerating(true);
     try {
-      const next = await api.regenerate(job.id, output.preset, notes);
+      const next = await api.regenerate(job.id, output.preset, notes, part);
       setOpen(false);
-      toast.success("Regenerating with your notes");
+      toast.success(part ? `Making part ${part} again` : "Regenerating with your notes");
       router.push(`/job/?id=${next.id}`);
     } catch (err) {
       toast.error(errorText(err));
@@ -79,6 +81,7 @@ export function OutputCard({
           <span className="truncate">
             {output.preset_label || output.preset}
             {output.edl.variant ? ` · version ${"ABCDE"[output.edl.variant]}` : ""}
+            {part ? ` · part ${part} of ${output.edl.parts}` : ""}
           </span>
           <span className="shrink-0 text-xl font-medium text-muted-foreground">
             {seconds(output.duration)}
@@ -153,7 +156,7 @@ export function OutputCard({
               <Download /> Download
             </a>
           </Button>
-          <ShareButton output={output} name={`${jobLabel(job)}-${output.preset}`} />
+          <ShareButton output={output} name={`${jobLabel(job)}-${output.preset}${partName}`} />
           <BufferButton output={output} title={output.title || jobLabel(job)} />
           <InstagramButton output={output} title={output.title || jobLabel(job)} />
           {output.has_subtitles && (
@@ -178,14 +181,25 @@ export function OutputCard({
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>Regenerate {output.preset_label || output.preset}</DialogTitle>
+                <DialogTitle>
+                  Regenerate {output.preset_label || output.preset}
+                  {part ? `, part ${part} only` : ""}
+                </DialogTitle>
               </DialogHeader>
               <div className="space-y-2">
-                <Label htmlFor={`notes-${output.id}`}>What should change?</Label>
+                <Label htmlFor={`notes-${output.id}`}>
+                  {part
+                    ? "Makes this part again with the preset as it is now. Notes (optional)"
+                    : "What should change?"}
+                </Label>
                 <Textarea
                   id={`notes-${output.id}`}
                   rows={4}
-                  placeholder="e.g. start where the singer first comes in, end on the high note"
+                  placeholder={
+                    part
+                      ? "e.g. top text: Full story on my page"
+                      : "e.g. start where the singer first comes in, end on the high note"
+                  }
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                 />
