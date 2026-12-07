@@ -19,6 +19,7 @@ from agentic_editor import (
     accounts,
     autopilot,
     caption,
+    carousel,
     comments,
     download,
     features,
@@ -56,6 +57,7 @@ from agentic_editor.db import (
     ResearchAccount,
     ResearchItem,
     ResearchMessage,
+    StoryPost,
     StyleDraft,
     User,
     make_sessionmaker,
@@ -1572,6 +1574,8 @@ def recover(Session: sessionmaker) -> None:
             found.status, found.error = "failed", INTERRUPTED
         for found in db.scalars(select(NicheSearch).where(NicheSearch.status == "running")).all():
             found.status, found.error = "failed", INTERRUPTED
+        for post in db.scalars(select(StoryPost).where(StoryPost.status == "running")).all():
+            post.status, post.error = "failed", INTERRUPTED
         learning = select(ResearchAccount).where(ResearchAccount.learn_status == "running")
         for account in db.scalars(learning).all():
             account.learn_status, account.learn_error = "failed", INTERRUPTED
@@ -1829,6 +1833,85 @@ def find_accounts(search_id: str) -> None:
         find_accounts.schedule((search_id,), delay=NICHE_RETRY)
         return
     run_niche(search_id, Session, get_settings())
+
+
+def story_folder(settings: Settings, post_id: str) -> Path:
+    return settings.media_dir / "carousels" / post_id
+
+
+def run_story(
+    post_id: str, Session: sessionmaker, settings: Settings, router=None, web=None, faces=None
+) -> None:
+    """Make a story carousel, or its page's story ideas (carousel.py). It takes the GPU
+    behind video jobs, and never stays "running": whatever happens is stored."""
+
+    def say(message: str) -> None:
+        with Session() as db:
+            found = db.get(StoryPost, post_id)
+            if found is not None:
+                found.message = message
+                db.commit()
+
+    try:
+        with Session() as db:
+            found = db.get(StoryPost, post_id)
+            found.status = "running"
+            db.commit()
+            kind, asked = found.kind, dict(found.asked)
+        router = router or ModelRouter(settings, get_backends(), lambda *args: None)
+        web = web or carousel.Web(serper_key=settings.serper_api_key)
+        with slots.behind():
+            if kind == "ideas":
+                ideas = carousel.ideas(asked["singers"], asked["lang"], router.planner, web, say)
+                result = {"ideas": ideas}
+            else:
+                if faces is None:
+                    try:
+                        faces = carousel.Faces(settings.models_dir)
+                    except ImportError:
+                        say("no OpenCV here: made without photos")
+                made = carousel.make(
+                    asked["singer"], asked["idea"], asked["lang"], router.planner, web, faces, say
+                )
+                if not made.kept:
+                    why = "; ".join(sorted({s.why for s in made.slides if s.why}))
+                    raise carousel.CarouselError(f"no sentence could be checked: {why[:300]}")
+                folder = story_folder(settings, post_id)
+                written = carousel.write(made, folder, asked["page"], settings.fonts_dir)
+                result = json.loads((folder / "review.json").read_text(encoding="utf-8"))
+                result["files"] = [p.name for p in written]
+        with Session() as db:
+            found = db.get(StoryPost, post_id)
+            if found is not None:
+                found.status, found.result, found.message = "done", result, ""
+                db.commit()
+    except Exception as exc:
+        log.exception("story post %s failed", post_id)
+        said = (
+            str(exc) if isinstance(exc, carousel.CarouselError) else f"{type(exc).__name__}: {exc}"
+        )
+        with Session() as db:
+            found = db.get(StoryPost, post_id)
+            if found is not None:
+                found.status, found.error = "failed", said
+                db.commit()
+
+
+@huey.task()
+def make_story(post_id: str) -> None:
+    """One at a time: while another is being made, this one waits in the schedule."""
+    Session = sessions()
+    with Session() as db:
+        busy = db.scalar(
+            select(StoryPost.id).where(StoryPost.status == "running", StoryPost.id != post_id)
+        )
+        found = db.get(StoryPost, post_id)
+        if found is None or found.status != "queued":
+            return
+    if busy:
+        make_story.schedule((post_id,), delay=NICHE_RETRY)
+        return
+    run_story(post_id, Session, get_settings())
 
 
 def schedule_due(schedule: NicheSchedule, now: datetime) -> bool:

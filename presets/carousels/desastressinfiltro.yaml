@@ -1,0 +1,12 @@
+# Disasters: news, red blocks, condensed capitals.
+font: BarlowSemiCondensed-ExtraBold.ttf
+cover_font: BarlowSemiCondensed-ExtraBold.ttf
+upper: true
+text: "#FFFFFF"
+accent: "#FF3B30"
+mark: box
+align: left
+panel: "#0D0D0D"
+size: 64
+cover_size: 120
+words: 26

@@ -61,6 +61,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const noticeAccepted = !me || me.notice_accepted || acceptedNow;
   const extra = [
     ...(me?.features?.includes("fun") ? [{ href: "/team/", label: "Team" }] : []),
+    ...(me?.features?.includes("story_posts") ? [{ href: "/posts/", label: "Posts" }] : []),
     ...(me?.features?.includes("niche_finder") ? [{ href: "/accounts/", label: "Accounts" }] : []),
     ...(me?.features?.includes("animation_studio")
       ? [{ href: "/animations/", label: "Animations" }]

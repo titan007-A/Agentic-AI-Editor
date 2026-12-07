@@ -920,6 +920,24 @@ class NicheSearch(Base):
     accounts: Mapped[list["NicheAccount"]] = relationship(back_populates="search")
 
 
+class StoryPost(Base):
+    """A story carousel (carousel.py) one person asked for, or a list of story ideas
+    (kind "ideas"). A carousel's slides are in media/carousels/<id>/."""
+
+    __tablename__ = "story_posts"
+
+    id: Mapped[str] = mapped_column(String(12), primary_key=True, default=_new_id)
+    owner_id: Mapped[str | None] = mapped_column(String(12), index=True)
+    kind: Mapped[str] = mapped_column(String(8), default="post")
+    # page, singer, idea, lang; or singers, lang
+    asked: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(16), default="queued")
+    message: Mapped[str] = mapped_column(Text, default="")
+    result: Mapped[dict] = mapped_column(JSON, default=dict)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
 class NicheSchedule(Base):
     """A niche search that runs by itself at an hour (the server's local time) on chosen
     weekdays (Monday 0; none: every day), each run bringing accounts not shown before."""

@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import event, select
 
-from agentic_editor import api, autopilot, jobs, pipeline, style
+from agentic_editor import api, autopilot, features, jobs, pipeline, style
 from agentic_editor.api import create_app
 from agentic_editor.auth import hash_password
 from agentic_editor.backends import Backends
@@ -3149,3 +3149,31 @@ def test_a_job_waiting_for_youtube_says_until_when_and_may_be_deleted(env, monke
     # YouTube's rest shows on the System page.
     download._bot_check()
     assert env.client.get("/api/system/youtube-login").json()["resting_until"] is not None
+
+
+def test_story_posts_are_made_downloaded_and_deleted(env, monkeypatch):
+    made = []
+    monkeypatch.setattr(jobs, "make_story", made.append)
+    monkeypatch.setattr(features, "enabled", lambda *args: True)
+    body = {
+        "page": "clasicosantesdel2000",
+        "singer": "Mina",
+        "idea": "her first song",
+        "lang": "es",
+    }
+    post = env.client.post("/api/posts", json=body).json()
+    assert made == [post["id"]] and post["status"] == "queued"
+    assert env.client.get(f"/api/posts/{post['id']}/zip").status_code == 404
+    folder = jobs.story_folder(env.settings, post["id"])
+    folder.mkdir(parents=True)
+    (folder / "00.jpg").write_bytes(b"jpg")
+    assert env.client.get(f"/api/posts/{post['id']}/slides/0").content == b"jpg"
+    assert env.client.get(f"/api/posts/{post['id']}/zip").content[:2] == b"PK"
+    assert env.client.delete(f"/api/posts/{post['id']}").status_code == 200
+    assert not folder.exists()
+    assert env.client.get("/api/posts").json()["posts"] == []
+
+
+def test_story_posts_need_the_feature(env, monkeypatch):
+    monkeypatch.setattr(features, "enabled", lambda *args: False)
+    assert env.client.get("/api/posts").status_code == 403

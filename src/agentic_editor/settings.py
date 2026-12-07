@@ -87,6 +87,10 @@ class Settings(BaseSettings):
     meta_config_id: str = ""
     # A SearXNG server asked before the other search engines (websearch.py); empty: none.
     searxng_url: str = ""
+    # A key of serper.dev (Google's results, paid by the search; 2,500 come free with an
+    # account): story carousels look for their second sources there first (carousel.py).
+    # Empty: the engines above only.
+    serper_api_key: str = ""
     # The PO token server YouTube calls take proof-of-origin tokens from (bgutil, set up by
     # scripts/setup-pot-provider-mac.sh, http://127.0.0.1:4416); empty: none (download.py).
     pot_provider_url: str = ""

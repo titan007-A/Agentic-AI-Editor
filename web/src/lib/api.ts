@@ -593,6 +593,36 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return settle<T>(path, response.status, response.statusText, data);
 }
 
+export type StorySlide = {
+  text: string;
+  quote: string;
+  kept: boolean;
+  why: string;
+  also: string;
+  meaning: string;
+};
+export type StoryIdea = { singer: string; kind: string; idea: string; hook: string; why: string };
+export type StoryPost = {
+  id: string;
+  kind: "post" | "ideas";
+  asked: { page?: string; singer?: string; idea?: string; singers?: string[]; lang: string };
+  status: "queued" | "running" | "done" | "failed";
+  message: string;
+  error: string | null;
+  result: {
+    files?: string[];
+    caption?: string;
+    cover?: string;
+    cover_meaning?: string;
+    cover_why?: string;
+    slides?: StorySlide[];
+    sources?: string[];
+    photos?: { page: string; era?: boolean }[];
+    ideas?: StoryIdea[];
+  };
+  created_at: string;
+};
+
 export type BufferMode = "addToQueue" | "shareNext" | "shareNow" | "customScheduled";
 export type BufferChannel = {
   id: string;
@@ -1469,6 +1499,12 @@ export const api = {
   skipAnimation: (id: string) => request<Animation>("POST", `/animations/${id}/skip`),
   nicheSearches: () => request<NicheSearch[]>("GET", "/niche"),
   nicheSearch: (id: string) => request<NicheSearch>("GET", `/niche/${id}`),
+  posts: () => request<{ pages: string[]; posts: StoryPost[] }>("GET", "/posts"),
+  makePost: (body: { page: string; singer: string; idea: string; lang: string }) =>
+    request<StoryPost>("POST", "/posts", body),
+  makeStoryIdeas: (body: { singers: string[]; lang: string }) =>
+    request<StoryPost>("POST", "/posts/ideas", body),
+  deletePost: (id: string) => request<{ ok: boolean }>("DELETE", `/posts/${id}`),
   startNiche: (body: { niche: string } & NicheFilters) =>
     request<NicheSearch>("POST", "/niche", body),
   deleteNiche: (id: string) => request<{ ok: boolean }>("DELETE", `/niche/${id}`),

@@ -1,0 +1,12 @@
+# Songs for someone: soft, rose blocks.
+font: Poppins-Bold.ttf
+cover_font: Poppins-Bold.ttf
+upper: false
+text: "#FFFFFF"
+accent: "#FF8FB1"
+mark: box
+align: center
+panel: "#1A0E14"
+size: 58
+cover_size: 104
+words: 26

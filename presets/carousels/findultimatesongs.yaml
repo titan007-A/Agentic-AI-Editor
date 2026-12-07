@@ -1,0 +1,12 @@
+# English songs: capitals, lime, to the left.
+font: Rubik-ExtraBold.ttf
+cover_font: Rubik-ExtraBold.ttf
+upper: true
+text: "#FFFFFF"
+accent: "#B6F23C"
+mark: colour
+align: left
+panel: "#0A0F0A"
+size: 56
+cover_size: 100
+words: 24
