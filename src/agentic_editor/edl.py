@@ -107,6 +107,9 @@ class EDL(BaseModel):
     crop_mode: CropMode = "center"
     variant: int = Field(default=0, ge=0, description="0 for the first version, 1 for B...")
     shots: list[Shot] = []
+    # Which of a video's consecutive parts this is, from 1, and of how many (presets.Parts).
+    part: int | None = Field(default=None, ge=1)
+    parts: int | None = Field(default=None, ge=1)
     # The picture's area in the source, black bars excluded: x, y, width, height.
     picture: tuple[int, int, int, int] | None = None
     # Streamer clips: the camera and the game in two panels (presets.Facecam).
