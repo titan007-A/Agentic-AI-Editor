@@ -178,14 +178,14 @@ def long_video(tmp_path, monkeypatch):
     path = tmp_path / "story.mp4"
     subprocess.run(
         [get_settings().ffmpeg_bin, "-v", "error", "-y", "-f", "lavfi", "-i",
-         "testsrc2=size=320x180:rate=10:duration=100", "-f", "lavfi", "-i",
+         "testsrc2=size=320x180:rate=30:duration=100", "-f", "lavfi", "-i",
          "sine=frequency=440:duration=100", "-c:v", "libx264", "-preset", "ultrafast",
          "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(path)],
         check=True,
     )  # fmt: skip
     words = talk(100)
-    ended(words, 31)
-    ended(words, 68)
+    ended(words, 31, pause=0.27)  # cuts that fall between milliseconds on a frame
+    ended(words, 68, pause=0.21)
 
     def transcribe(self, audio, language=None, prompt=None):
         return pipeline.Transcript(language="en", words=words)
@@ -219,6 +219,16 @@ def seconds(path: Path) -> float:
     )  # fmt: skip
 
 
+def frames(path: Path) -> int:
+    return int(
+        subprocess.run(
+            [get_settings().ffprobe_bin, "-v", "error", "-select_streams", "v", "-count_packets",
+             "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, check=True,
+        ).stdout
+    )  # fmt: skip
+
+
 @needs_ffmpeg
 def test_a_long_video_comes_out_as_consecutive_labelled_parts(long_video, tmp_path):
     said = []
@@ -229,7 +239,9 @@ def test_a_long_video_comes_out_as_consecutive_labelled_parts(long_video, tmp_pa
     clips = [o.edl.clips[0] for o in result.outputs]
     assert clips[0].start == 0 and clips[-1].end == pytest.approx(100, abs=0.2)
     assert [a.end for a in clips[:-1]] == [b.start for b in clips[1:]]
-    assert clips[0].end == pytest.approx(31.5, abs=0.4)
+    assert clips[0].end == pytest.approx(31.37, abs=0.1)
+    # Every frame of the source is in exactly one part.
+    assert sum(frames(o.path) for o in result.outputs) == frames(long_video.path) == 3000
     for out, clip in zip(result.outputs, clips, strict=True):
         assert seconds(out.path) == pytest.approx(clip.duration, abs=0.25)
         assert out.thumbnail.exists() and out.confidence == 1.0 and not out.doubts

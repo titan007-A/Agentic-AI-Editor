@@ -137,7 +137,8 @@ def render(
     width, height = preset.size
     fps = min(source_fps, preset.fps) if source_fps > 0 else preset.fps
     background = preset.framing.background.replace("#", "0x")
-    cut = ["-ss", f"{start:.3f}", "-t", f"{seconds:.3f}"]
+    # A hair early: a start on a frame (297.166667 s) written a hair late would drop it.
+    cut = ["-ss", f"{max(0.0, start - 0.001):.6f}", "-t", f"{seconds:.6f}"]
     inputs = [*cut, "-i", str(video), "-i", str(layer)]
     graph = (
         f"[0:v]fps={fps:.5f},scale=trunc(iw*sar/2)*2:ih,setsar=1,"
@@ -157,4 +158,4 @@ def render(
         codec = ["-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k"]
     ffmpeg.run(["-y", *inputs, "-filter_complex", graph, *maps,
                 *video_args(backends, preset.bitrate_mbps, seconds), *codec,
-                "-t", f"{seconds:.3f}", "-movflags", "+faststart", str(dest)])  # fmt: skip
+                "-t", f"{seconds:.6f}", "-movflags", "+faststart", str(dest)])  # fmt: skip
