@@ -32,13 +32,13 @@ PER_ARTIST = 3
 TIKTOK_EVERY = 3  # every third song is looked for on TikTok first
 NOT_THE_STUDIO = re.compile(
     r"\b(?:live|en vivo|en directo|ao vivo|karaoke|remix|medley|popurr[ií]|instrumental|"
-    r"versi[oó]n|version|sinf[oó]nic[oa]|mix)\b",
+    r"versi[oó]n|version|sinf[oó]nic[oa]s?|symphonic|mix)\b",
     re.IGNORECASE,
 )
 # A later performance of an old song, by the video's title.
 LATER = re.compile(
-    r"\b(?:world tour|tour|gira|live from|live at|en vivo desde|sinf[oó]nico|aniversario|"
-    r"anniversary|"
+    r"\b(?:world tour|tour|gira|live from|live at|en vivo desde|sinf[oó]nic[oa]s?|symphonic|"
+    r"aniversario|anniversary|"
     r"d[uú]eto|duet)\b",
     re.IGNORECASE,
 )

@@ -160,6 +160,8 @@ def test_every_music_research_looks_on_youtube_and_tiktok_not_just_what_was_tick
         ("Paul Anka - Times of Your Life (Paul Anka in Concert, 1979)", False),
         ("Maná - Oye Mi Amor (Video Oficial)", False),
         ("Mecano - Hijo de la Luna", False),
+        ("Gustavo Cerati - Bocanada (11 Episodios Sinfónicos)", True),
+        ("Raphael - Mi Gran Noche (Symphonic)", True),
     ],
 )
 def test_an_old_song_in_a_later_recording_is_not_taken(title, later):
