@@ -1,8 +1,10 @@
 from contextlib import nullcontext
+from datetime import datetime
 
 import pytest
 
 from agentic_editor import era, research, tiktok
+from agentic_editor.download import YouTubeBusy
 
 LISTED = {"Bailando": 1999}  # the catalogue's date is early here; MusicBrainz knows better
 YEARS = {"Mi Gran Noche": 1967, "El Rey": 1971, "Teorema": 1980, "Amiga": 1983,
@@ -183,6 +185,21 @@ def test_a_model_that_names_nobody_leaves_the_usual_searches_to_it():
         era.run(
             "", 2000, lambda: nullcontext(Planner()), set(), set(), lambda *a: None,
             research.Context(handle="x"), released, lambda q, n: [], info, youtube, 0,
+        )
+        is None
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("where", ["search", "video"])
+def test_youtube_refusing_leaves_the_page_to_the_usual_searches(where):
+    def refuse(*args):
+        raise YouTubeBusy("confirm you're not a bot", datetime.now())
+
+    assert (
+        era.run(
+            "", 2000, lambda: nullcontext(Planner(["Raphael", "Miguel Bose"])), set(), set(),
+            lambda *a: None, research.Context(handle="x"), released, lambda q, n: [],
+            refuse if where == "video" else info, refuse if where == "search" else youtube, 0,
         )
         is None
     )  # fmt: skip

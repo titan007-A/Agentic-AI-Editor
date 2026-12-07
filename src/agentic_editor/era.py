@@ -271,7 +271,8 @@ def run(
     catalogue: Callable | None = None,
 ) -> research.Result | None:
     """Up to `count` songs from before `year`, each once, with a video of each. None when
-    the model says the page isn't about songs: it is researched like any other then."""
+    the model says the page isn't about songs, or when YouTube refuses before half are
+    found: it is researched like any other then."""
     pause = research.PAUSE if pause is None else pause
     catalogue = catalogue or itunes
     known = research.Posted(context.avoid, context.posted)
@@ -300,11 +301,18 @@ def run(
             log.warning("couldn't search %s for %s: %s", site, song.title, exc)
         return []
 
+    def watched(url: str) -> dict:
+        try:
+            return info(url)
+        except YouTubeBusy:
+            down.add("youtube")  # look_up keeps this to itself
+            raise
+
     def choose(song: Song, order: tuple[str, str]) -> research.Reel | None:
         nonlocal looked
         for site in order:
             for reel in [r for r in videos(song, site) if r.code not in taken][:TRIES]:
-                research.look_up([reel], info, workers=1)
+                research.look_up([reel], watched, workers=1)
                 time.sleep(pause)
                 if not reel.looked_up or reel.handle in context.hidden | {context.handle}:
                     left["couldn't be looked up" if not reel.looked_up else "hidden account"] += 1
@@ -381,8 +389,11 @@ def run(
                         take(song)
                         break
             log.info("%d songs after round %d of %d singers", len(picked), n + 1, len(new))
-    if not picked and "youtube" in down:
-        raise RuntimeError("YouTube asked this computer to wait; try again later")
+    # YouTube refusing this computer must not leave the page with next to nothing: the
+    # usual searches have other sites, and they keep to the year too.
+    if "youtube" in down and len(picked) < count // 2:
+        log.warning("only %d songs before YouTube refused: searching as usual", len(picked))
+        return None
     if not singers:  # the model named none: the usual searches may still find some
         return None
     research.suggest(picked, context)
