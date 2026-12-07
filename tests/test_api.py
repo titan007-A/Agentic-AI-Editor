@@ -1524,7 +1524,7 @@ def test_a_research_searches_instagram_and_youtube_shorts_as_asked(env, monkeypa
     assert shorts["sites"] == ["shorts"] and asked[-1] == ("shorts",)
     body = {"description": "Queen", "skip_questions": True, "sites": ["instagram", "x"]}
     with_x = env.client.post("/api/research", json=body).json()
-    assert with_x["sites"] == ["instagram", "x"] and asked[-1] == ("instagram", "x")
+    assert with_x["sites"] == ["instagram", "x"] and asked[-1] == ("instagram", "x", "shorts")
     for sites in ([], ["tiktok"]):
         body = {"description": "Queen", "sites": sites}
         assert env.client.post("/api/research", json=body).status_code == 422
@@ -1565,7 +1565,8 @@ def test_tiktok_is_offered_and_taken_only_with_the_tiktok_gateway(env, monkeypat
     assert env.client.get("/api/me").json()["tiktok"] is True
     found = env.client.post("/api/research", json=body)
     assert found.status_code == 200 and found.json()["sites"] == ["instagram", "tiktok"]
-    assert asked[-1] == ("instagram", "tiktok")
+    # Songs are looked for on YouTube too; TikTok as ticked, its tunnel up or not.
+    assert asked[-1] == ("instagram", "tiktok", "shorts")
     start(env.client, sources=(video,))
     assert env.calls[-1]["source"] == video
     assert env.client.post("/api/feeds", json=feed).status_code == 200

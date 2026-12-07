@@ -1626,15 +1626,17 @@ def test_an_era_page_searches_beyond_its_artists_and_gets_no_later_or_half_fitti
         info=lambda url: {"uploader": url, "description": research.code_of(url)},
         pause=0,
         context=context,
+        channel=lambda url, count: [],
         released=lambda reels: {
             id(r): {"OLD001": 1988, "NEW001": 2002}[r.code]
             for r in reels
             if r.code in ("OLD001", "NEW001")
         },
     )
-    result = run(research.Context(handle="clasicosantesdel2000"))
-    assert sorted(r.code for r in result.reels) == ["NOYEAR", "OLD001"]
-    assert result.left_out == {"didn't fit": 1, "from 2000 or later": 1}
+    # With a source page the era page goes the usual way: strict about the year all the same.
+    result = run(research.Context(handle="clasicosantesdel2000", sources=["youtube:@x"]))
+    assert [r.code for r in result.reels] == ["OLD001"]
+    assert result.left_out == {"didn't fit": 1, "from 2000 or later": 1, "year not confirmed": 1}
     assert "songs first released before 2000" in llm.asked[0]
     assert "A song from 2000 or later is 0" in llm.asked[-1]
 
