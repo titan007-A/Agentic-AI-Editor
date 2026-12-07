@@ -1347,8 +1347,8 @@ def run_research(
             released=released,
             **options,
         )
-        songs = [(r, research.song_title(r), r.artist, None) for r in result.reels]
-        facts = songs_facts(songs, settings, progress)
+        songs = [(r, research.song_title(r), r.artist, r.year or None) for r in result.reels]
+        facts = songs_facts(songs, settings, progress, year_from="Apple Music")
         with Session() as db:
             found = db.get(Research, research_id)
             found.queries, found.used = result.queries, result.used

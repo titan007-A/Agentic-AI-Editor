@@ -207,6 +207,7 @@ class Reel:
     comments: int | None = None
     posted: datetime | None = None
     thumbnail: str = ""
+    year: str = ""  # the song's, when the research knows it (see era.py)
     junk: bool = False  # YouTube's word that it is gaming or was streamed
     handle: str = ""  # the account's Instagram name (a YouTube channel's), from the lookup
     looked_up: bool = False

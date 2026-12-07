@@ -4,6 +4,7 @@ import pytest
 
 from agentic_editor import era, research, tiktok
 
+LISTED = {"Bailando": 1999}  # the catalogue's date is early here; MusicBrainz knows better
 YEARS = {"Mi Gran Noche": 1967, "El Rey": 1971, "Teorema": 1980, "Amiga": 1983,
          "Bailando": 2014, "Perdido": 1990, "La Bamba": 1958}  # fmt: skip
 ARTISTS = {"Mi Gran Noche": "Raphael", "El Rey": "Vicente Fernandez", "Teorema": "Miguel Bose",
@@ -17,9 +18,21 @@ class Planner:
 
     def chat_json(self, messages, schema, **kwargs):
         self.asked.append(messages[-1]["content"])
-        titles = self.rounds.pop(0) if self.rounds else []
-        songs = [{"title": t, "artist": ARTISTS.get(t, "Someone")} for t in titles]
-        return {"music": self.music, "songs": songs}
+        artists = self.rounds.pop(0) if self.rounds else []
+        return {"music": self.music, "artists": artists}
+
+
+def catalogue(artist):
+    """Each artist's songs here, plus a later one and a live take, which aren't songs to use."""
+    rows = [
+        {"trackName": t, "artistName": a, "releaseDate": f"{LISTED.get(t, 1980)}-01-01"}
+        for t, a in ARTISTS.items()
+        if a == artist
+    ]
+    rows.append({"trackName": "Nuevo", "artistName": artist, "releaseDate": "2005-01-01"})
+    rows.append({"trackName": "Otra (En Vivo)", "artistName": artist, "releaseDate": "1990-01-01"})
+    rows.append({"trackName": "Ajena", "artistName": "Another", "releaseDate": "1970-01-01"})
+    return rows
 
 
 def ident(text):
@@ -58,7 +71,12 @@ def released(reels):
     return {id(r): YEARS[r.song] for r in reels if r.song in YEARS}
 
 
-def run(planner, context=None, count=30, find=lambda query, n: []):
+@pytest.fixture(autouse=True)
+def no_catalogue(monkeypatch):
+    monkeypatch.setattr(era, "itunes", catalogue)
+
+
+def run(planner, context=None, find=lambda query, n: []):
     return research.run(
         "",
         lambda: nullcontext(planner),
@@ -78,41 +96,35 @@ def run(planner, context=None, count=30, find=lambda query, n: []):
     )
 
 
-def test_only_confirmed_older_songs_each_once_and_no_streams_or_games():
+def test_real_older_songs_of_the_named_singers_each_once_and_no_streams_or_games():
     llm = Planner(
-        ["Mi Gran Noche", "Bailando", "Perdido", "Unheard Of", "La Bamba", "El Rey"],
-        ["Mi Gran Noche", "Teorema", "Amiga"],  # asked again while short
+        ["Raphael", "Enrique Iglesias", "Nobody Known", "Ritchie Valens", "Vicente Fernandez"],
+        ["Raphael", "Miguel Bose", "Alexandre Pires"],  # asked again while short
     )
     result = run(llm)
     assert sorted(r.song.split(" - ")[0] for r in result.reels) == [
         "Amiga", "El Rey", "Mi Gran Noche", "Teorema",
     ]  # fmt: skip
-    assert all(r.youtube for r in result.reels)
+    assert all(r.youtube and int(r.year) < 2000 for r in result.reels)
     assert result.left_out == {
-        "from 2000 or later": 1,
-        era.UNCONFIRMED: 1,
-        "posted or shown before": 1,
-        era.NO_VIDEO: 1,
-        era.JUNK_VIDEO: 1,
+        "from 2000 or later": 1,  # Bailando
+        "posted or shown before": 1,  # La Bamba
+        era.NO_VIDEO: 1,  # Perdido
+        era.JUNK_VIDEO: 1,  # the game's Short
     }
-    assert "La Bamba (1958)" in llm.asked[0] and "Mi Gran Noche - Raphael" in llm.asked[1]
+    assert "La Bamba (1958)" in llm.asked[0] and "Ritchie Valens" in llm.asked[1]
 
 
 def test_it_stops_at_the_number_wanted_and_a_page_not_of_songs_is_searched_as_usual():
-    llm = Planner(["Mi Gran Noche", "Teorema", "Amiga"])
-    result = era.run(
-        "", 2000, lambda: nullcontext(llm), set(), set(), lambda *a: None,
-        research.Context(handle="x"), released, lambda q, n: [], info, youtube, 0, count=2,
-    )  # fmt: skip
-    assert len(result.reels) == 2 and len(llm.asked) == 1
-    history = Planner([], music=False)
-    assert (
-        era.run(
-            "", 2000, lambda: nullcontext(history), set(), set(), lambda *a: None,
-            research.Context(handle="x"), released, lambda q, n: [], info, youtube, 0,
-        )
-        is None
-    )  # fmt: skip
+    def found(llm, **options):
+        return era.run(
+            "", 2000, lambda: nullcontext(llm), set(), set(), lambda *a: None,
+            research.Context(handle="x"), released, lambda q, n: [], info, youtube, 0, **options,
+        )  # fmt: skip
+
+    llm = Planner(["Raphael", "Miguel Bose", "Alexandre Pires"])
+    assert len(found(llm, count=2).reels) == 2 and len(llm.asked) == 1
+    assert found(Planner([], music=False)) is None
 
 
 @pytest.mark.parametrize(

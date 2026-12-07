@@ -1,38 +1,55 @@
 """Research for a page of music older than a year (research.before_year).
 
 Searching the web and judging what turns up gave such a page few songs, later ones and
-streams. Here the songs come first: the model names songs like the page's, MusicBrainz
-confirms each one's year, and only then is a video of that very song looked for on YouTube
-and TikTok. A video that doesn't name the song and its singer is never taken."""
+streams. Here the songs come first: the model names singers like the page's, their songs and
+release years come from Apple's music catalogue (the model's own titles were often made up),
+MusicBrainz is asked whether any is later, and only then is a video of that very song looked
+for on YouTube and TikTok. A video that doesn't name the song and its singer is never taken."""
 
 import logging
 import re
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable
 
+import httpx
 from pydantic import BaseModel
 
-from agentic_editor import research, tiktok
+from agentic_editor import research, shazam, tiktok
 from agentic_editor.download import YouTubeBusy
 from agentic_editor.llm import LLMError, parse
 
 log = logging.getLogger(__name__)
 
-ASKED = 60  # songs the model names each time it is asked
+ASKED = 40  # singers the model names each time it is asked
+CATALOGUE = "https://itunes.apple.com/search"
+CATALOGUE_PACE = 3.0  # s between asks: Apple turns away more than about 20 a minute
 ROUNDS = 3  # times it is asked, while the list is short
 RESULTS = 12  # videos looked at in a search for one song
 TRIES = 2  # of them looked up, at most: YouTube turns away a computer that asks a lot
 PER_ARTIST = 3
 TIKTOK_EVERY = 3  # every third song is looked for on TikTok first
-SHOWN_BEFORE = 80  # songs the model is told not to name again
+NOT_THE_STUDIO = re.compile(
+    r"\b(?:live|en vivo|en directo|ao vivo|karaoke|remix|medley|popurr[ií]|instrumental|"
+    r"versi[oó]n|version|sinf[oó]nic[oa]|mix)\b",
+    re.IGNORECASE,
+)
+# A later performance of an old song, by the video's title.
+LATER = re.compile(
+    r"\b(?:world tour|tour|live from|live at|en vivo desde|sinf[oó]nico|aniversario|anniversary|"
+    r"d[uú]eto|duet)\b",
+    re.IGNORECASE,
+)
+_asked = [0.0]
+_pace = threading.Lock()
 
 JUNK = re.compile(
     r"\b(?:game ?play|gaming|gamer|fortnite|minecraft|roblox|free ?fire|valorant|gta|"
     r"walkthrough|let'?s ?play|live ?stream|twitch|stream(?:er|ing) highlights|podcast|"
     r"reaction|reacci[oó]n(?:ando)?|tutorial|how to play|vlog|prank|asmr|meme|parod(?:y|ia)|"
     r"instrumental|karaoke|sax(?:ophone|of[oó]n)?|piano version|type beat|ringtone|"
-    r"cover|tributo?|imitador(?:a|es)?|la voz kids|remix|mix)\b",
+    r"dj|cover|tributo?|imitador(?:a|es)?|la voz kids|remix|mix)\b",
     re.IGNORECASE,
 )
 REMASTER = re.compile(
@@ -42,30 +59,64 @@ NOT_THE_SONG = "not that song's video"
 JUNK_VIDEO = "a stream, game, cover or the like"
 LATER_TAKE = "a later performance"
 NO_VIDEO = "no good video found"
-UNCONFIRMED = "year not confirmed"
 
 
 class Song(BaseModel):
     artist: str
     title: str
+    year: int = 0
 
 
-class Songs(BaseModel):
+class Singers(BaseModel):
     music: bool
-    songs: list[Song]
+    artists: list[str]
 
 
 PROMPT = (
     "The Instagram page @{handle} posts only songs first released before {year}.\n\n"
     "What it posts: {summary}\n\nSongs it has posted:\n{posts}\n\n{focus}"
-    "First `music`: true when this page posts songs, false for anything else. Then `songs`: "
-    "{count} more songs it would post next, in the same languages and styles as those, by the "
-    "same kind of singers and many others like them. Every one must be a real, well-known "
-    "song with its exact title by the artist who made it famous, first released before "
-    "{year} (leave out any you are unsure of), popular enough that the singer's or a record "
-    "label's video of it is on YouTube. At most {per_artist} by one artist. Name none of "
-    "these again:\n{avoid}"
+    "First `music`: true when this page posts songs, false for anything else. Then `artists`: "
+    "{count} singers and bands whose well-known songs from before {year} it would post next, "
+    "mostly in the language most of those songs are in and in the same styles: the ones "
+    "above first, then many more like them. Real names only, as record stores write them, "
+    "one in each entry. Name none of these again: {avoid}"
 )
+
+
+def itunes(artist: str) -> list[dict]:
+    """The songs Apple's catalogue lists for an artist, the most played first."""
+    asked = {"term": artist, "entity": "song", "limit": 100, "country": "US"}
+    for params in ({**asked, "attribute": "artistTerm"}, asked):  # the first 404s at times
+        with _pace:
+            time.sleep(max(0.0, _asked[0] + CATALOGUE_PACE - time.monotonic()))
+            _asked[0] = time.monotonic()
+        try:
+            reply = httpx.get(CATALOGUE, params=params, timeout=15)
+            reply.raise_for_status()
+            return reply.json().get("results", [])
+        except (httpx.HTTPError, ValueError) as exc:
+            log.warning("the music catalogue didn't answer for %s: %s", artist, exc)
+    return []
+
+
+def songs_of(artist: str, year: int, catalogue: Callable) -> list[Song]:
+    """The artist's songs from before `year`, as the catalogue orders them. A song is dated
+    by its earliest listing: later ones are compilations and remasters."""
+    wanted = set(research.artist_keys(artist))
+    found: dict[str, Song] = {}
+    for row in catalogue(artist):
+        name, released = row.get("trackName") or "", (row.get("releaseDate") or "")[:4]
+        if not released.isdigit() or wanted.isdisjoint(
+            research.artist_keys(row.get("artistName") or "")[:1]
+        ):
+            continue
+        title = shazam._without_notes(name).strip()
+        key = research.title_key(title)
+        if not key or NOT_THE_STUDIO.search(name):
+            continue
+        song = found.setdefault(key, Song(artist=artist, title=title, year=int(released)))
+        song.year = min(song.year, int(released))
+    return [song for song in found.values() if song.year < year]
 
 
 def later_year(title: str, year: int) -> bool:
@@ -96,7 +147,7 @@ def refused(reel: research.Reel, song: Song, year: int) -> str:
         return reel.unfit
     if reel.junk or JUNK.search(title):
         return JUNK_VIDEO
-    if later_year(title, year):
+    if later_year(title, year) or LATER.search(title):
         return LATER_TAKE
     if not names(f"{reel.title}\n{reel.caption}\n{reel.account}", song):
         return NOT_THE_SONG
@@ -105,6 +156,9 @@ def refused(reel: research.Reel, song: Song, year: int) -> str:
     reel.artist, reel.usable = song.artist, True
     reel.unfit = research.not_wanted(reel, True)
     research.judge_songs([reel])
+    # A verified channel that merely names itself in the title is often a fan's or a DJ's.
+    if reel.full and reel.channel_kind == "judged" and not research.OFFICIAL.search(title):
+        return research.OFF_CHANNEL
     return reel.unfit
 
 
@@ -146,7 +200,7 @@ def tiktok_videos(song: Song, find: Callable) -> list[research.Reel]:
     return reels
 
 
-def ask(llm, context: research.Context, year: int, description: str, avoid: list[str]) -> Songs:
+def ask(llm, context: research.Context, year: int, description: str, avoid: list[str]) -> Singers:
     focus = f"Their request for this time: {description.strip()}\n\n" if description.strip() else ""
     prompt = PROMPT.format(
         handle=context.handle,
@@ -155,13 +209,12 @@ def ask(llm, context: research.Context, year: int, description: str, avoid: list
         posts="\n".join(f"- {research._short(p, 90)}" for p in context.posted[:20]) or "(none)",
         focus=focus,
         count=ASKED,
-        per_artist=PER_ARTIST,
-        avoid="; ".join(avoid[-SHOWN_BEFORE:]) or "(none)",
+        avoid=", ".join(avoid) or "(none)",
     )
     if taste := research._taste(context):
         prompt += "\n\n" + taste
     messages = [{"role": "user", "content": prompt}]
-    return parse(Songs, llm.chat_json(messages, Songs.model_json_schema()))
+    return parse(Singers, llm.chat_json(messages, Singers.model_json_schema()))
 
 
 def run(
@@ -178,18 +231,19 @@ def run(
     songs: Callable,
     pause: float | None = None,
     count: int = research.SONGS_SHOWN,
+    catalogue: Callable | None = None,
 ) -> research.Result | None:
     """Up to `count` songs from before `year`, each once, with a video of each. None when
     the model says the page isn't about songs: it is researched like any other then."""
     pause = research.PAUSE if pause is None else pause
+    catalogue = catalogue or itunes
     known = research.Posted(context.avoid, context.posted)
     taken = used | seen | context.own
     left: Counter = Counter()
     picked: list[research.Reel] = []
     queries: list[str] = []
     named: set[str] = set()
-    by_artist: Counter = Counter()
-    avoid = [f"{s} - {a}" for s, a in context.avoid]
+    singers: list[str] = []
     down: set[str] = set()  # sites that stopped answering
     if not tiktok.up():
         down.add("tiktok")
@@ -226,58 +280,70 @@ def run(
                 return reel
         return None
 
+    def full() -> bool:
+        return len(picked) >= count or "youtube" in down
+
+    def take(song: Song) -> None:
+        stub = research.Reel("", "", "", song=song.title, artist=song.artist)
+        checked = released([stub]).get(id(stub), song.year)
+        if checked >= year:  # MusicBrainz knows it only from later: not sure enough
+            log.info("left out %s - %s: from %s", song.title, song.artist, checked)
+            left[f"from {year} or later"] += 1
+            return
+        came_out = min(song.year, checked)
+        progress(
+            f"finding {song.title} - {song.artist} ({len(picked) + 1} of {count})",
+            0.05 + 0.9 * len(picked) / count,
+        )
+        queries.append(f"{song.artist} {song.title}")
+        tiktok_first = len(queries) % TIKTOK_EVERY == 0
+        order = ("tiktok", "youtube") if tiktok_first else ("youtube", "tiktok")
+        reel = choose(song, order)
+        time.sleep(pause)
+        if reel is None:
+            left[NO_VIDEO] += 1
+            return
+        taken.add(reel.code)
+        reel.song, reel.relevance = f"{song.title} - {song.artist}", 0.9
+        reel.year = str(came_out)
+        reel.why = f"Came out in {came_out}; a song like those @{context.handle} posts."
+        reel.matches = f"before {year}"
+        picked.append(reel)
+
     for turn in range(ROUNDS):
-        if len(picked) >= count or "youtube" in down:
+        if full():
             break
-        progress("choosing songs like the page's", 0.02 + 0.3 * turn)
+        progress("choosing singers like the page's", 0.02 + 0.3 * turn)
         try:
             with planner() as llm:
-                answer = ask(llm, context, year, description, avoid)
+                answer = ask(llm, context, year, description, singers)
         except LLMError as exc:
-            log.warning("couldn't choose songs: %s", exc)
+            log.warning("couldn't choose singers: %s", exc)
             continue
         if not answer.music and not picked:
             return None
-        for song in answer.songs:
-            if len(picked) >= count or "youtube" in down:
-                break
-            avoid.append(f"{song.title} - {song.artist}")
-            title = research.title_key(song.title)
-            artist = research.plain(song.artist)
-            if not title or title in named:
-                continue
-            named.add(title)
-            if known.has(song.title, song.artist):
-                left["posted or shown before"] += 1
-                continue
-            if by_artist[artist] >= PER_ARTIST:
-                left["same artist"] += 1
-                continue
-            stub = research.Reel("", "", "", song=song.title, artist=song.artist)
-            came_out = released([stub]).get(id(stub))
-            if came_out is None or came_out >= year:
-                why = UNCONFIRMED if came_out is None else f"from {year} or later"
-                log.info("left out %s - %s: %s", song.title, song.artist, why)
-                left[why] += 1
-                continue
-            progress(
-                f"finding {song.title} - {song.artist} ({len(picked) + 1} of {count})",
-                0.05 + 0.9 * len(picked) / count,
-            )
-            queries.append(f"{song.artist} {song.title}")
-            tiktok_first = len(queries) % TIKTOK_EVERY == 0
-            order = ("tiktok", "youtube") if tiktok_first else ("youtube", "tiktok")
-            reel = choose(song, order)
-            time.sleep(pause)
-            if reel is None:
-                left[NO_VIDEO] += 1
-                continue
-            taken.add(reel.code)
-            by_artist[artist] += 1
-            reel.song, reel.relevance = f"{song.title} - {song.artist}", 0.9
-            reel.why = f"Came out in {came_out}; a song like those @{context.handle} posts."
-            reel.matches = f"before {year}"
-            picked.append(reel)
+        new = [a for a in dict.fromkeys(answer.artists) if research.plain(a) and a not in singers]
+        singers += new
+        theirs: dict[str, list[Song]] = {}
+        # A song of each singer in turn, then a second of each, so none fills the list.
+        for n in range(PER_ARTIST):
+            for artist in new:
+                if full():
+                    break
+                if artist not in theirs:
+                    theirs[artist] = songs_of(artist, year, catalogue)
+                while theirs[artist]:
+                    song = theirs[artist].pop(0)
+                    key = research.title_key(song.title)
+                    if key in named:
+                        left["same song"] += 1
+                    elif known.has(song.title, song.artist):
+                        left["posted or shown before"] += 1
+                    else:
+                        named.add(key)
+                        take(song)
+                        break
+            log.info("%d songs after round %d of %d singers", len(picked), n + 1, len(new))
     if not picked and "youtube" in down:
         raise RuntimeError("YouTube asked this computer to wait; try again later")
     research.suggest(picked, context)
