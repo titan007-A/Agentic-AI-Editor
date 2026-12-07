@@ -85,6 +85,12 @@ def available(settings=None) -> bool:
     return bool(proxy(settings))
 
 
+def up(settings=None) -> bool:
+    """Whether TikTok can be asked right now: a gateway is set and its tunnel answers."""
+    through = proxy(settings)
+    return bool(through) and (through == DIRECT or tunnel(through) is None)
+
+
 def link(url: str) -> str:
     """A TikTok link as yt-dlp knows it best: its video pages are www.tiktok.com's (one
     without "www." or on m.tiktok.com is otherwise read as some web page)."""

@@ -982,7 +982,7 @@ def research_context(
     with Session() as db:
         account = db.get(ResearchAccount, account.id)
     chosen = {n: p for n, p in available.items() if n in account.presets}
-    return research.Context(
+    context = research.Context(
         handle=account.handle,
         summary=account.summary,
         presets=research.describe_presets(chosen or available),
@@ -990,6 +990,33 @@ def research_context(
         sources=list(account.sources or []),
         **learned,
     )
+    if research.before_year(context):
+        with Session() as db:
+            context.posted = posted_songs(db, account)
+            context.avoid = [
+                (song.removesuffix(f" - {artist}"), artist)
+                for song, artist in db.execute(
+                    select(ResearchItem.song, ResearchItem.artist)
+                    .join(Research)
+                    .where(Research.account_id == account.id, Research.id != research_id)
+                )
+                if song
+            ]
+    return context
+
+
+def posted_songs(db, account: ResearchAccount) -> list[str]:
+    """The captions of the songs a page posted ("🎵 Title (1967) - Artist ..."), its best
+    liked first: what it has now, and what it should get more of."""
+    latest = db.scalars(
+        select(AccountSnapshot)
+        .where(AccountSnapshot.account_id == account.id)
+        .order_by(AccountSnapshot.taken_at.desc(), AccountSnapshot.id.desc())
+        .limit(1)
+    ).first()
+    reels = [*(latest.reels if latest else []), *(account.best or [])]
+    captions = [r.get("caption", "") for r in reels if isinstance(r, dict)]
+    return list(dict.fromkeys(c for c in captions if c.startswith("🎵")))
 
 
 def start_daily(Session: sessionmaker, now: datetime | None = None) -> list[str]:
@@ -1305,7 +1332,7 @@ def run_research(
             songs = [(r, research.song_title(r), r.artist, None) for r in reels]
             return {
                 key: int(found.year)
-                for key, found in songs_facts(songs, settings, progress).items()
+                for key, found in songs_facts(songs, settings, lambda *_: None).items()
                 if found.year_from == "MusicBrainz" and str(found.year).isdigit()
             }
 

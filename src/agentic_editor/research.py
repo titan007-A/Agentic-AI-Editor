@@ -207,6 +207,7 @@ class Reel:
     comments: int | None = None
     posted: datetime | None = None
     thumbnail: str = ""
+    junk: bool = False  # YouTube's word that it is gaming or was streamed
     handle: str = ""  # the account's Instagram name (a YouTube channel's), from the lookup
     looked_up: bool = False
     views: int | None = None  # YouTube gives them; Instagram doesn't without signing in
@@ -606,6 +607,12 @@ NOT_A_PERFORMANCE = re.compile(
 NOT_PERFORMED = "not the singer performing"
 NOT_USABLE = "not a song video to edit"  # the model's word (see judge_songs)
 LIVE = ("is_live", "is_upcoming", "was_live", "post_live")  # streams, on or past
+# A game or a stream with a song on it: never a song to edit.
+STREAM = re.compile(
+    r"\b(?:game ?play|fortnite|minecraft|roblox|free ?fire|valorant|walkthrough|let'?s ?play|"
+    r"live ?stream|twitch)\b",
+    re.IGNORECASE,
+)
 OFF_CHANNEL = "not the artist's or a label's channel"
 
 
@@ -663,6 +670,8 @@ def not_wanted(reel: Reel, music: bool, wants_ai: bool = False) -> str:
     if not wants_ai and MADE_WITH_AI.search(text):
         return AI_MADE
     if music and not reel.full and NOT_A_PERFORMANCE.search(text):
+        return NOT_PERFORMED
+    if music and not reel.full and (reel.junk or STREAM.search(reel.title or text.strip()[:150])):
         return NOT_PERFORMED
     return ""
 
@@ -1385,6 +1394,9 @@ def look_up(reels: list[Reel], info=_info, workers: int = LOOKUPS) -> None:
             title, about = meta.get("title") or "", meta.get("description") or ""
             reel.caption = "\n".join(t for t in (title, about) if t)[:1000]
             reel.views = _count(meta.get("view_count"))
+            reel.junk = meta.get("live_status") in LIVE or "Gaming" in (
+                meta.get("categories") or []
+            )
         elif reel.on_x:
             reel.account = meta.get("uploader") or ""
             reel.handle = (meta.get("uploader_id") or "").removeprefix("@").lower()
@@ -1434,6 +1446,17 @@ def reachable(sites: tuple[str, ...]) -> tuple[str, ...]:
     """`sites` without TikTok while no TikTok gateway is set (it may have gone since the
     research was asked for): its videos couldn't be looked up or downloaded."""
     return sites if tiktok.available() else tuple(s for s in sites if s != TIKTOK_SITE)
+
+
+def song_sites(sites: tuple[str, ...]) -> tuple[str, ...]:
+    """Where songs are looked for: mainly YouTube and TikTok (the owner wants few from
+    Instagram), whatever was ticked: YouTube Shorts when no YouTube was, and TikTok while
+    its gateway answers."""
+    if "shorts" not in sites and SONGS not in sites:
+        sites = (*sites, "shorts")
+    if TIKTOK_SITE not in sites and tiktok.up():
+        sites = (*sites, TIKTOK_SITE)
+    return sites
 
 
 def source_of(text: str) -> str | None:
@@ -1872,6 +1895,17 @@ def run(
     songs came out, by id(reel), and the later ones are left out."""
     context = context or Context()
     sites = reachable(sites)
+    # A page of music from before a year is researched song by song (see era.py). With
+    # source pages it goes the usual way, which keeps their share.
+    if (year := before_year(context, description)) and released and not context.sources:
+        from agentic_editor import era
+
+        found = era.run(
+            description, year, planner, used, seen, progress, context, released, find, info,
+            songs, pause,
+        )  # fmt: skip
+        if found is not None:
+            return found
     progress("planning the searches", 0.02)
     with planner() as llm:
         brief, queries, music = plan(llm, description, context)
@@ -1879,6 +1913,11 @@ def run(
         sites = tuple(s for s in sites if s != SONGS)
     many = SONGS in sites
     limit, shown = (SONGS_REELS, SONGS_SHOWN) if many else (MAX_REELS, SHOWN)
+    if music or many:
+        wider = song_sites(sites)
+        if TIKTOK_SITE in wider and TIKTOK_SITE not in sites:
+            limit += limit // 5  # its places, so YouTube's aren't fewer
+        sites = wider
     reels, failed = search(queries, find, pause, progress, sites, songs)
     if not reels and failed:
         raise RuntimeError("the search engines didn't answer; try again in a few minutes")
@@ -1970,14 +2009,18 @@ def run(
         came_out = released(fitting)
         late = {id(r) for r in fitting if came_out.get(id(r), 0) >= year}
         left_out[f"from {year} or later"] = len(late)
-        fitting = [r for r in fitting if id(r) not in late]
+        # A song whose year can't be confirmed may be a later one.
+        unknown = {id(r) for r in fitting if id(r) not in came_out}
+        left_out["year not confirmed"] = len(unknown)
+        fitting = [r for r in fitting if id(r) not in late | unknown]
     suggest(fitting, context)
     spread(fitting)
     # Only the person's own words (and answers) free an artist: the model's brief may name
     # examples of a genre they didn't ask for.
     sourced = round(shown * SOURCE_SHARE) if context.sources else None
     picked, passed, cutoff = pick(rank(fitting), shown, asked=description, sourced=sourced,
-                                  instagram=max(1, int(shown * INSTAGRAM_SHOWN)))  # fmt: skip
+                                  instagram=max(1, int(shown * INSTAGRAM_SHOWN)),
+                                  per_song=1 if year else PER_SONG)  # fmt: skip
     picked, over = instagram_share(picked, INSTAGRAM_SHOWN)
     passed["Instagram's share"] = passed.get("Instagram's share", 0) + over
     left_out = {k: v for k, v in {**left_out, **passed}.items() if v}
@@ -2019,6 +2062,8 @@ def run_pdf(
     of_songs = is_songs(kind)
     context = context or Context()
     sites = reachable(sites)
+    if of_songs:
+        sites = song_sites(sites)
     given: list[tuple[int, Reel]] = []
     taken = used | seen | context.own
     answered = False
@@ -2074,7 +2119,10 @@ def run_pdf(
                     r.preset, r.preset_why = entry["preset"], "the preset chosen for its section"
             spread(fitting)
             # All of one song: only the accounts are kept apart.
-            picked, _, _ = pick(rank(fitting), count=PER_ENTRY, per_song=PER_ENTRY, per_artist=None)
+            ranked = rank(fitting)
+            if of_songs:  # Instagram's only fill what YouTube and TikTok leave
+                ranked.sort(key=lambda r: r.on_instagram)
+            picked, _, _ = pick(ranked, count=PER_ENTRY, per_song=PER_ENTRY, per_artist=None)
             if picked:
                 break
         taken |= {r.code for r in picked}
