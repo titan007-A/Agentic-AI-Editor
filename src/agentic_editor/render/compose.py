@@ -3,6 +3,7 @@
 import logging
 import math
 import re
+import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -94,6 +95,8 @@ def padded_picture(
     colour = layout.background(frames)
     if len(frames) == 0 or colour is None:
         return None
+    if layout.plain_page(frames):
+        return (0, 0, *size)
     x0, y0, x1, y1 = layout.picture_box(frames, colour)
     # Rounded inwards, so no row of the padding is left along an edge.
     left, top = math.ceil(x0 * size[0] / 2) * 2, math.ceil(y0 * size[1] / 2) * 2
@@ -101,6 +104,18 @@ def padded_picture(
     if (right - left) * (bottom - top) < 0.1 * size[0] * size[1]:
         return None
     return left, top, right - left, bottom - top
+
+
+def plain_page(video: Path, start: float, end: float, size: tuple[int, int]) -> bool:
+    """Whether the stretch is writing on a plain page (layout.plain_page)."""
+    small = (LAYOUT_WIDTH, round(LAYOUT_WIDTH * size[1] / size[0] / 2) * 2)
+    try:
+        frames = layout.sample(
+            video, end - start, LAYOUT_FRAMES, small, get_settings().ffmpeg_bin, start=start
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return layout.plain_page(frames)
 
 
 def moving_part(

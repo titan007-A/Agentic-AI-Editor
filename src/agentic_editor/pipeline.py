@@ -659,7 +659,7 @@ def band_framing(
     every = framing.view_times(clip, analysis.scenes, every=TEXT_EVERY)
     if (texts := text_lines(video, every, analysis, settings, work_dir)) is not None:
         marks += [(s.y0, s.y1) for items in texts.values() for s in items]
-    if not preset.watermarks.cut_text:
+    if not preset.watermarks.cut_text or compose.plain_page(video, clip.start, clip.end, size):
         # The video's own text stays in view: nothing is cut for it.
         samples = [(t, [s for s in items if s.kind != "text"]) for t, items in samples]
         marks = []
@@ -1775,6 +1775,11 @@ def confirmed_watermarks(
         return []
     if vision is None:
         log.warning("no vision model; leaving %d possible watermark(s) unblurred", len(candidates))
+        return []
+    shown = max(end for m in candidates for _, end in m.spans)
+    if compose.plain_page(video, 0.0, shown, frame):
+        # What stays put there is what has been written, an answer say, not a mark.
+        log.info("writing on a plain page; leaving its text unblurred")
         return []
     model = vision.model.replace(":", "_").replace("/", "_")
     reads = ocr.available()  # decided with OCR's reading or the vision model's: kept apart

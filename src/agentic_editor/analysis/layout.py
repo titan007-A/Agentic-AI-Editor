@@ -17,6 +17,8 @@ TEXT_ROW = 0.8  # share of a row unlike the background past which it is picture,
 MOVING_ROW = 0.02  # share of a row that has to move for a patchy row to count as picture
 INK = 48  # per channel: how far a pixel may be from the text colour and still be text
 FULL_HEIGHT = 0.9  # a picture band taller than this fills the frame
+PAGE_SHARE = 0.55  # of the picture box in the background's colour: it is a page written on
+PAGE_LIGHT = 60  # a darker background is a stage or a night shot, not a page
 BLURRED = 0.5  # detail around the picture, against inside it, below which it is a blur
 EDGE = 4.0  # how much stronger than a typical row step a picture's edge is
 # A picture that is partly a still image, a photo above a clip: rows where more than MOVES
@@ -152,6 +154,22 @@ def picture_box(frames: np.ndarray, colour: tuple[int, int, int] | None) -> Box:
     )
     cols = cols or (0, width)
     return (cols[0] / width, rows[0] / height, cols[1] / width, rows[1] / height)
+
+
+def plain_page(frames: np.ndarray) -> bool:
+    """Whether the video is writing or drawing on a plain page (a sum worked out on a
+    screen): what moves in it is mostly the page's own colour. The still writing around
+    the moving part is the content, not padding, and no line of it is a watermark."""
+    colour = background(frames) if len(frames) else None
+    if colour is None or sum(colour) / 3 < PAGE_LIGHT:
+        return False
+    _, height, width, _ = frames.shape
+    x0, y0, x1, y1 = picture_box(frames, colour)
+    inside = frames[
+        :, round(y0 * height) : round(y1 * height), round(x0 * width) : round(x1 * width)
+    ]
+    like = np.all(np.abs(inside.astype(np.int16) - colour) <= TOLERANCE, axis=3)
+    return bool(like.mean() >= PAGE_SHARE)
 
 
 def blurred_fill(frames: np.ndarray) -> Box | None:
