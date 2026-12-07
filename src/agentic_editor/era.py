@@ -37,7 +37,8 @@ NOT_THE_STUDIO = re.compile(
 )
 # A later performance of an old song, by the video's title.
 LATER = re.compile(
-    r"\b(?:world tour|tour|live from|live at|en vivo desde|sinf[oó]nico|aniversario|anniversary|"
+    r"\b(?:world tour|tour|gira|live from|live at|en vivo desde|sinf[oó]nico|aniversario|"
+    r"anniversary|"
     r"d[uú]eto|duet)\b",
     re.IGNORECASE,
 )
@@ -59,6 +60,10 @@ REMASTER = re.compile(
 # video like this is mostly a recent one.
 LIVE_TAKE = re.compile(r"\b(?:live|en vivo|en directo|ao vivo|unplugged|concierto)\b", re.I)
 GUEST = re.compile(r"\b(?:ft|feat|featuring)\b|[^\W\d_]\s*/\s*[^\W\d_]", re.I)
+# Words on screen or a still picture instead of the singer: nothing to edit.
+NO_FOOTAGE = re.compile(
+    r"\b(?:letra|lyrics?|[aá]udio|visuali[sz]er|visualizador|animated|animad[oa])\b", re.I
+)
 NOT_THE_SONG = "not that song's video"
 JUNK_VIDEO = "a stream, game, cover or the like"
 LATER_TAKE = "a later performance"
@@ -162,6 +167,8 @@ def refused(reel: research.Reel, song: Song, year: int) -> str:
         return reel.unfit
     if reel.junk or JUNK.search(title):
         return JUNK_VIDEO
+    if NO_FOOTAGE.search(title):
+        return research.NOT_PERFORMED
     if later_take(title, year):
         return LATER_TAKE
     if not names(f"{reel.title}\n{reel.caption}\n{reel.account}", song):
@@ -193,6 +200,7 @@ def youtube_videos(song: Song, songs: Callable) -> list[research.Reel]:
         if (
             not names(words, song)
             or JUNK.search(title)
+            or NO_FOOTAGE.search(title)
             or entry.get("live_status") in research.LIVE
         ):
             continue

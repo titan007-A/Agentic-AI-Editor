@@ -164,6 +164,20 @@ def test_an_old_song_in_a_later_recording_is_not_taken(title, later):
     assert era.later_take(title, 2000) is later
 
 
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Vicente Fernández - Acá Entre Nos (Letra Oficial)",
+        "Roberto Carlos - Amigo (Áudio Oficial)",
+        "Héctor Lavoe - Periódico de Ayer (Visualizador Oficial)",
+        "Dean Martin - Everybody Loves Somebody (Official Animated Video)",
+    ],
+)
+def test_a_video_without_the_singer_to_see_is_not_taken(title):
+    song = era.Song(artist=title.split(" - ")[0], title=title.split(" - ")[1].split(" (")[0])
+    assert era.youtube_videos(song, lambda q, n: [{"id": "a" * 11, "title": title}]) == []
+
+
 def test_a_model_that_names_nobody_leaves_the_usual_searches_to_it():
     assert (
         era.run(
