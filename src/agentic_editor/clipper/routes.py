@@ -107,14 +107,16 @@ def install(app, *, User, DB, renders_of, sees_every_render, presets_of, client=
 
     def preset_for(account, name: str) -> str:
         """The preset a clip is made with: the one named, else the Kick clips preset, else
-        the first that edits; never a download-only one (a clip is cut)."""
+        the first that edits; never a download-only or parts one (a clip is cut)."""
         have = presets_of(account)
-        editing = [n for n, p in have.items() if not p.download_only]
+        editing = [n for n, p in have.items() if not (p.download_only or p.parts.enabled)]
         if name:
             if name not in have:
                 raise HTTPException(422, f"no preset {name!r}")
             if have[name].download_only:
                 raise HTTPException(422, "a download-only preset can't cut clips; pick another")
+            if have[name].parts.enabled:
+                raise HTTPException(422, "a preset that cuts into parts can't make clips")
             return name
         if DEFAULT_PRESET in editing:
             return DEFAULT_PRESET

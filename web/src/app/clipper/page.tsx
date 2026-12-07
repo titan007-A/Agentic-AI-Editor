@@ -381,7 +381,10 @@ export default function ClipperPage() {
   const [sending, setSending] = useState(false);
   const [newName, setNewName] = useState("");
 
-  const editing = useMemo(() => presets.filter((p) => !p.download_only), [presets]);
+  const editing = useMemo(
+    () => presets.filter((p) => !p.download_only && !p.parts?.enabled),
+    [presets],
+  );
 
   const load = useCallback(async () => {
     try {
@@ -407,7 +410,7 @@ export default function ClipperPage() {
       .then((p) => {
         if (!live) return;
         setPresets(p);
-        const usable = p.filter((x) => !x.download_only);
+        const usable = p.filter((x) => !x.download_only && !x.parts?.enabled);
         const kickPreset = usable.find((x) => x.name === "kick-clips");
         setPreset((kickPreset ?? usable[0])?.name ?? "");
       })

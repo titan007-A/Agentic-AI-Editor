@@ -10,12 +10,15 @@ import {
   ImageBlocks,
   PresetSection,
   SECTIONS,
+  PARTS_FIELDS,
+  PARTS_SWITCH,
   RETEXT_FIELDS,
   UPSCALE_FIELDS,
   TextBlocks,
   VideoPosition,
   WatermarkFields,
 } from "@/components/preset-fields";
+import { partsSections } from "@/lib/preset-parts.mjs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -415,6 +418,7 @@ function Presets() {
   }
 
   const upscaleOnly = draft.upscale?.enabled === true || draft.download_only === true;
+  const inParts = !upscaleOnly && draft.parts?.enabled === true;
 
   return (
     <>
@@ -513,7 +517,7 @@ function Presets() {
           </Card>
         )}
 
-        {SECTIONS.slice(0, 1).map((section) => (
+        {(inParts ? partsSections(SECTIONS, true) : SECTIONS.slice(0, 1)).map((section) => (
           <Card key={section.title}>
             <CardHeader>
               <CardTitle>{section.title}</CardTitle>
@@ -524,19 +528,46 @@ function Presets() {
           </Card>
         ))}
 
-        <Card>
-          <CardHeader>
-            <CardTitle>No editing: only download, or only upscale</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <PresetSection fields={UPSCALE_FIELDS} preset={draft} fonts={fonts} onChange={edit} />
-            <p className="text-xs text-muted-foreground">
-              Only download gives the video as it came, whole, as an MP4 any phone plays. Only
-              upscale makes the whole video bigger and sharper with Real-ESRGAN, and lightly redraws
-              blurry faces with GFPGAN. The length, picture and sound stay as they are.
-            </p>
-          </CardContent>
-        </Card>
+        {!upscaleOnly && (
+          <Card data-testid="parts">
+            <CardHeader>
+              <CardTitle>Parts: one long video as several</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <PresetSection fields={PARTS_SWITCH} preset={draft} fonts={fonts} onChange={edit} />
+              {inParts && (
+                <>
+                  <PresetSection
+                    fields={PARTS_FIELDS}
+                    preset={draft}
+                    fonts={fonts}
+                    onChange={edit}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Each part ends at a pause near the length, after a sentence, and the whole
+                    picture is shown. On a finished job, Regenerate makes just that part again.
+                  </p>
+                </>
+              )}
+            </CardContent>
+          </Card>
+        )}
+
+        {!inParts && (
+          <Card>
+            <CardHeader>
+              <CardTitle>No editing: only download, or only upscale</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <PresetSection fields={UPSCALE_FIELDS} preset={draft} fonts={fonts} onChange={edit} />
+              <p className="text-xs text-muted-foreground">
+                Only download gives the video as it came, whole, as an MP4 any phone plays. Only
+                upscale makes the whole video bigger and sharper with Real-ESRGAN, and lightly
+                redraws blurry faces with GFPGAN. The length, picture and sound stay as they are.
+              </p>
+            </CardContent>
+          </Card>
+        )}
 
         {upscaleOnly ? (
           <>
@@ -604,7 +635,7 @@ function Presets() {
               </CardContent>
             </Card>
 
-            {SECTIONS.slice(1).map((section) => (
+            {(inParts ? partsSections(SECTIONS) : SECTIONS.slice(1)).map((section) => (
               <Fragment key={section.title}>
                 <Card>
                   <CardHeader>
@@ -619,7 +650,7 @@ function Presets() {
                     />
                   </CardContent>
                 </Card>
-                {section.title === "Framing" && (
+                {section.title === "Framing" && !inParts && (
                   <Card>
                     <CardHeader>
                       <CardTitle>Video position</CardTitle>

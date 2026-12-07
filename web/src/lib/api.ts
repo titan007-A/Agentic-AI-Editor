@@ -7,6 +7,9 @@ export type Edl = {
   zooms: { time: number; scale: number; duration: number }[];
   crop_mode: string;
   variant: number;
+  /** Which of a video's consecutive parts this is, from 1, and of how many. */
+  part?: number | null;
+  parts?: number | null;
   decisions: string[];
 };
 
@@ -1644,8 +1647,12 @@ export const api = {
   createJobs: (sources: string[], presets: string[], notes: string, trim = true) =>
     request<Job[]>("POST", "/jobs", { sources, presets, notes: notes || null, trim }),
   retryJob: (id: string) => request<Job>("POST", `/jobs/${id}/retry`),
-  regenerate: (id: string, preset: string, notes: string) =>
-    request<Job>("POST", `/jobs/${id}/regenerate`, { preset, notes: notes || null }),
+  regenerate: (id: string, preset: string, notes: string, part?: number | null) =>
+    request<Job>("POST", `/jobs/${id}/regenerate`, {
+      preset,
+      notes: notes || null,
+      part: part ?? null,
+    }),
   feeds: () => request<Feed[]>("GET", "/feeds"),
   createFeed: (feed: FeedFields) => request<Feed>("POST", "/feeds", feed),
   updateFeed: (id: number, feed: FeedFields) => request<Feed>("PUT", `/feeds/${id}`, feed),

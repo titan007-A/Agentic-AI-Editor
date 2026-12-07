@@ -439,6 +439,31 @@ class Retext(Strict):
     hint: str = Field(default="", max_length=500)
 
 
+class Parts(Strict):
+    """One long video as consecutive parts, each its own reel, together all of it (parts.py):
+    the whole picture, its own sound, the part's label and the page's name on every frame,
+    and the label as its post caption. Nothing is trimmed, cropped or captioned."""
+
+    enabled: bool = False
+    # Seconds aimed at for each part; each ends at a pause near it, never mid-sentence.
+    length: int = Field(default=300, ge=30, le=600)
+    # {part} is the part's number, {parts} how many there are.
+    label: str = Field(default="Part {part}", max_length=60)
+    # The last part's label instead; empty: numbered like the rest.
+    last_label: str = Field(default="Last Episode", max_length=60)
+    caption: str = Field(default="Part {part}", max_length=2000, description="the post's")
+    # Your page's name, top right of every frame; empty: none.
+    page_name: str = Field(default="", max_length=60)
+    font: FontName = "Inter-SemiBold"
+    size: int = Field(default=40, ge=8, le=300, description="the label's")
+    page_size: int = Field(default=30, ge=8, le=300)
+    color: Color = "#FFFFFF"
+    outline: float = Field(default=2, ge=0, le=20)
+    outline_color: Color = "#000000"
+    offset: int = Field(default=52, ge=0, le=4000, description="px from the bottom to the label")
+    margin: int = Field(default=28, ge=0, le=2000, description="px round the page name")
+
+
 class Preset(Strict):
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
     label: str
@@ -487,6 +512,7 @@ class Preset(Strict):
     split: Split = Split()
     facecam: Facecam = Facecam()
     retext: Retext = Retext()
+    parts: Parts = Parts()
 
     @model_validator(mode="before")
     @classmethod
@@ -504,6 +530,24 @@ class Preset(Strict):
             # unless it says otherwise: the video comes as it was, ready to post with one.
             if data.get("download_only") is True and "post_caption" not in data:
                 data["post_caption"] = DOWNLOAD_CAPTION.model_dump()
+            # Parts keep every second and every pixel: what would cut, cover or move the
+            # video is off, and each part's caption is the preset's own (Parts.caption).
+            parts = data.get("parts")
+            if isinstance(parts, dict) and parts.get("enabled") is True:
+                for key, off in (
+                    ("captions", {"enabled": False}),
+                    (
+                        "hook",
+                        {"enabled": False, "overlay": False, "optimize": False, "variants": 1},
+                    ),
+                    ("watermarks", {"blur": False}),
+                    ("title_overlay", {"enabled": False}),
+                    ("one_liner", {"enabled": False}),
+                    ("post_caption", {"enabled": False}),
+                ):
+                    section = data.get(key) if isinstance(data.get(key), dict) else {}
+                    data[key] = {**section, **off}
+                data["zoom_punch_ins"] = False
             # Two panels need the picture shown whole in the top one's rows, and the vocals
             # separated from the whole sound.
             split = data.get("split")
@@ -564,6 +608,15 @@ class Preset(Strict):
         num, _, den = self.aspect_ratio.partition(":")
         if abs(w / h - float(num) / float(den)) > 0.01:
             raise ValueError(f"resolution {self.resolution} does not match {self.aspect_ratio}")
+        if self.parts.enabled:
+            for other, on in (
+                ("only download", self.download_only),
+                ("only upscale", self.upscale.enabled),
+                ("two panels (split)", self.split.enabled),
+                ("the facecam layout", self.facecam.enabled),
+            ):
+                if on:
+                    raise ValueError(f"cutting into parts can't be on together with {other}")
         if self.facecam.enabled:
             if self.split.enabled:
                 raise ValueError("facecam and split can't both be on: each lays out the panels")
@@ -579,10 +632,11 @@ class Preset(Strict):
                 f"run off the {h} px frame"
             )
         captions = self.captions
-        if captions.position != "middle" and captions.margin + captions.size > h:
+        drawn = captions.position != "middle" and not self.parts.enabled
+        if drawn and captions.margin + captions.size > h:
             raise ValueError(f"captions.margin {captions.margin} puts the captions off the frame")
         for name, overlay in (("title_overlay", self.title_overlay), ("one_liner", self.one_liner)):
-            if overlay.offset + overlay.size > h:
+            if not self.parts.enabled and overlay.offset + overlay.size > h:
                 raise ValueError(f"{name}.offset {overlay.offset} puts it off the frame")
         rows = self.framing.picture_rows
         if rows is not None and not (rows[0] >= 0 and rows[0] + h // 4 <= rows[1] <= h):

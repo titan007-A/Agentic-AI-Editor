@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 GREY = 6.0  # mean distance of a pixel from its own grey under which a picture is black and white
@@ -15,6 +16,17 @@ def detect_cuts(video: Path, threshold: float = 27.0) -> list[float]:
     detector = ContentDetector(threshold=threshold, luma_only=is_grey(video))
     scenes = detect(str(video), detector, show_progress=False)
     return [round(start.get_seconds(), 3) for start, _ in scenes[1:]]
+
+
+def detect_cuts_between(video: Path, start: float, end: float) -> list[float]:
+    """Hard cuts in one stretch of a long video, by ffmpeg's own scene score, which reads
+    only that stretch (detect_cuts reads all of it) and works on black and white too."""
+    from agentic_editor import ffmpeg
+
+    seen = ffmpeg.run(["-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(video),
+                       "-an", "-sn", "-vf", "scale=320:-2,select='gt(scene,0.3)',showinfo",
+                       "-f", "null", "-"])  # fmt: skip
+    return [round(start + float(t), 3) for t in re.findall(r"pts_time:([\d.]+)", seen.stderr)]
 
 
 def is_grey(video: Path) -> bool:

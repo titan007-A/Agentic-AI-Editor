@@ -152,6 +152,32 @@ export const RETEXT_FIELDS: Field[] = [
   { path: "retext.hint", label: "How the new words should read (optional)", kind: "textarea" },
 ];
 
+/** A long video cut into consecutive parts, each its own video. */
+export const PARTS_SWITCH: Field[] = [
+  {
+    path: "parts.enabled",
+    label:
+      "Cut a long video into parts (all of it, in order: no trimming, cropping, captions or blur)",
+    kind: "switch",
+  },
+];
+
+export const PARTS_FIELDS: Field[] = [
+  { path: "parts.length", label: "Each part about this long (s, 30 to 600)", kind: "number" },
+  { path: "parts.page_name", label: "Page name, top right (empty: none)", kind: "text" },
+  { path: "parts.label", label: "Label at the bottom ({part}: its number)", kind: "text" },
+  { path: "parts.last_label", label: "Last part's label (empty: numbered too)", kind: "text" },
+  { path: "parts.caption", label: "Post caption ({part}: its number)", kind: "text" },
+  { path: "parts.font", label: "Font", kind: "font" },
+  { path: "parts.size", label: "Label size", kind: "number" },
+  { path: "parts.page_size", label: "Page name size", kind: "number" },
+  { path: "parts.color", label: "Color", kind: "color" },
+  { path: "parts.outline", label: "Outline width", kind: "number", step: 0.5 },
+  { path: "parts.outline_color", label: "Outline color", kind: "color" },
+  { path: "parts.offset", label: "Label: px from the bottom", kind: "number" },
+  { path: "parts.margin", label: "Page name: px from the corner", kind: "number" },
+];
+
 export const SECTIONS: { title: string; fields: Field[] }[] = [
   {
     title: "General",
