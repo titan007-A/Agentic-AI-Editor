@@ -327,7 +327,8 @@ class Web:
         title = page.get("title", title)
         return {
             "title": title,
-            "text": page["extract"],
+            # Invisible joiners after a full stop made the slide add a second one.
+            "text": re.sub("[\u200b-\u200d\u2060\ufeff]", "", page["extract"]),
             "url": f"https://{lang}.wikipedia.org/wiki/{quote(title.replace(' ', '_'))}",
             "image": (page.get("original") or {}).get("source"),
             "links": {link["lang"]: link["*"] for link in page.get("langlinks", [])},
