@@ -3177,3 +3177,22 @@ def test_story_posts_are_made_downloaded_and_deleted(env, monkeypatch):
 def test_story_posts_need_the_feature(env, monkeypatch):
     monkeypatch.setattr(features, "enabled", lambda *args: False)
     assert env.client.get("/api/posts").status_code == 403
+
+
+@pytest.mark.parametrize(
+    "link", ["https://www.instagram.com/mathvibe20?knvt=abc", "https://instagram.com/a.b_c/reels/"]
+)
+def test_an_instagram_page_link_is_refused_plainly(env, link):
+    answer = env.client.post("/api/styles", json={"source": link})
+    assert answer.status_code == 422 and "not of one video" in answer.json()["detail"]
+
+
+def test_reel_links_are_not_taken_for_pages():
+    for link in (
+        "https://www.instagram.com/reel/DcMJnymTY-K/?x=1",
+        "https://www.instagram.com/reels/DcMJnymTY-K/",
+        "https://www.instagram.com/p/DcMJnymTY-K",
+        "https://www.instagram.com/somepage/reel/DcMJnymTY-K/",
+        "https://youtu.be/abc",
+    ):
+        assert not api.INSTAGRAM_PAGE.match(link), link
