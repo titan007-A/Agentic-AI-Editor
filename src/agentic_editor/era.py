@@ -55,6 +55,10 @@ JUNK = re.compile(
 REMASTER = re.compile(
     r"\bremaster(?:ed|izado)?\b\W*(?:19|20)\d\d|(?:19|20)\d\d\W*remaster\w*", re.I
 )
+# A live recording of unknown date, a guest brought in, two songs run together: an old song's
+# video like this is mostly a recent one.
+LIVE_TAKE = re.compile(r"\b(?:live|en vivo|en directo|ao vivo|unplugged|concierto)\b", re.I)
+GUEST = re.compile(r"\b(?:ft|feat|featuring)\b|[^\W\d_]\s*/\s*[^\W\d_]", re.I)
 NOT_THE_SONG = "not that song's video"
 JUNK_VIDEO = "a stream, game, cover or the like"
 LATER_TAKE = "a later performance"
@@ -126,6 +130,17 @@ def later_year(title: str, year: int) -> bool:
     return any(int(y) >= year for y in said)
 
 
+def later_take(title: str, year: int) -> bool:
+    """Whether a video's title says it is, or likely is, a performance from after the era. A
+    live one is taken only when the title dates it before."""
+    if later_year(title, year) or LATER.search(title) or GUEST.search(title):
+        return True
+    performers = re.split(r"\s[-–—]\s", title, maxsplit=1)
+    if len(performers) == 2 and re.search(r",|\s&\s", performers[0]):
+        return True
+    return bool(LIVE_TAKE.search(title)) and not re.search(r"(?<!\d)19\d\d(?!\d)", title)
+
+
 def names(text: str, song: Song) -> bool:
     """Whether a video's words name the song's title and its artist."""
     told = f" {research.plain(text)} "
@@ -147,7 +162,7 @@ def refused(reel: research.Reel, song: Song, year: int) -> str:
         return reel.unfit
     if reel.junk or JUNK.search(title):
         return JUNK_VIDEO
-    if later_year(title, year) or LATER.search(title):
+    if later_take(title, year):
         return LATER_TAKE
     if not names(f"{reel.title}\n{reel.caption}\n{reel.account}", song):
         return NOT_THE_SONG
@@ -166,7 +181,12 @@ def youtube_videos(song: Song, songs: Callable) -> list[research.Reel]:
     """YouTube's videos of the song worth looking up: whole songs on the singer's or a
     label's channel first, then other official-looking ones, then Shorts."""
     query = f"{song.artist} {song.title}"
-    found: list[tuple[int, research.Reel]] = []
+    found: list[tuple[tuple[bool, int], research.Reel]] = []
+
+    def keep(tier: int, reel: research.Reel) -> None:
+        # A title without the singer's name is mostly YouTube's still-picture track.
+        found.append(((not names(reel.title, song), tier), reel))
+
     for entry in songs(query, RESULTS):
         link, title = entry.get("url") or "", entry.get("title") or ""
         words = f"{title}\n{entry.get('channel') or entry.get('uploader') or ''}"
@@ -179,9 +199,9 @@ def youtube_videos(song: Song, songs: Callable) -> list[research.Reel]:
         if "/shorts/" in link:
             if code := research.code_of(link):
                 reel = research.Reel(code, research.reel_url(code), query, title=title[:200])
-                found.append((2, reel))
+                keep(2, reel)
         elif (reel := research._song(entry, query)) and not reel.unfit:
-            found.append((0 if reel.channel_kind in ("own", "label") else 1, reel))
+            keep(0 if reel.channel_kind in ("own", "label") else 1, reel)
     return [reel for _, reel in sorted(found, key=lambda pair: pair[0])]
 
 
@@ -346,6 +366,8 @@ def run(
             log.info("%d songs after round %d of %d singers", len(picked), n + 1, len(new))
     if not picked and "youtube" in down:
         raise RuntimeError("YouTube asked this computer to wait; try again later")
+    if not singers:  # the model named none: the usual searches may still find some
+        return None
     research.suggest(picked, context)
     research.spread(picked)
     return research.Result(

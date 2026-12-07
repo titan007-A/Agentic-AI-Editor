@@ -146,3 +146,29 @@ def test_every_music_research_looks_on_youtube_and_tiktok_not_just_what_was_tick
     assert research.song_sites(("songs",)) == ("songs", "tiktok")
     monkeypatch.setattr(tiktok, "up", lambda settings=None: False)
     assert research.song_sites(("shorts", "songs")) == ("shorts", "songs")
+
+
+@pytest.mark.parametrize(
+    ("title", "later"),
+    [
+        ("Carlos Rivera, Raphael - Estar Enamorado (Video Oficial)", True),  # a new duet
+        ("Mercedes Sosa - Razón de Vivir (Official Video) ft. Lila Downs", True),
+        ("Serrat & Sabina - Cantares/Y Nos Dieron Las Diez", True),
+        ("Shakira - Antología (Official Live Video)", True),  # live, undated
+        ("Paul Anka - Times of Your Life (Paul Anka in Concert, 1979)", False),
+        ("Maná - Oye Mi Amor (Video Oficial)", False),
+        ("Mecano - Hijo de la Luna", False),
+    ],
+)
+def test_an_old_song_in_a_later_recording_is_not_taken(title, later):
+    assert era.later_take(title, 2000) is later
+
+
+def test_a_model_that_names_nobody_leaves_the_usual_searches_to_it():
+    assert (
+        era.run(
+            "", 2000, lambda: nullcontext(Planner()), set(), set(), lambda *a: None,
+            research.Context(handle="x"), released, lambda q, n: [], info, youtube, 0,
+        )
+        is None
+    )  # fmt: skip
