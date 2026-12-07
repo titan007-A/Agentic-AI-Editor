@@ -838,6 +838,14 @@ def feed_view(feed: Feed) -> FeedView:
     )
 
 
+# instagram.com/<name> (or its reels tab): a page, which yt-dlp can't download from.
+INSTAGRAM_PAGE = re.compile(
+    r"^https?://(?:www\.)?instagram\.com/(?!(?:p|reel|reels|tv|share|stories|explore)(?:[/?#]|$))"
+    r"[\w.]+(?:/reels)?/?(?:[?#].*)?$",
+    re.IGNORECASE,
+)
+
+
 def create_app(
     settings: Settings, session_factory: sessionmaker | None = None, start_worker: bool = True
 ) -> FastAPI:
@@ -1484,6 +1492,12 @@ def create_app(
             raise HTTPException(422, f"not a link or upload: {source}")
         elif tiktok.is_link(source) and not tiktok.available(settings):
             raise HTTPException(422, tiktok.REFUSED)
+        elif INSTAGRAM_PAGE.match(source):
+            raise HTTPException(
+                422,
+                "That is the link of an Instagram page, not of one video. Open a reel, tap "
+                "Share, then Copy link, and paste that.",
+            )
 
     @app.post("/api/jobs")
     def create_jobs(body: JobRequest, account: User, session: DB) -> list[JobView]:
