@@ -186,3 +186,12 @@ def test_a_model_that_names_nobody_leaves_the_usual_searches_to_it():
         )
         is None
     )  # fmt: skip
+
+
+def test_a_cover_that_only_mentions_the_singer_is_not_the_song():
+    song = era.Song(artist="Luis Alberto Spinetta", title="Barro Tal Vez")
+    cover = research.Reel("yt:x", "", "", account="Cande y Paulo")
+    assert era.anothers(cover, "Cande y Paulo - Barro Tal Vez (Luis Alberto Spinetta)", song)
+    assert not era.anothers(cover, "Spinetta - Barro Tal Vez (1982)", song)
+    own = research.Reel("yt:y", "", "", account="Luis Alberto Spinetta")
+    assert not era.anothers(own, "Barro Tal Vez", song)

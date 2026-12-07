@@ -160,6 +160,13 @@ def names(text: str, song: Song) -> bool:
     )
 
 
+def anothers(reel: research.Reel, title: str, song: Song) -> bool:
+    """Whether the singer is only mentioned: "Someone - Song (Spinetta)" on Someone's
+    channel is a cover."""
+    plain = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", title)
+    return not names(f"{song.title}\n{plain}\n{reel.account}", song)
+
+
 def refused(reel: research.Reel, song: Song, year: int) -> str:
     """Why a looked-up video isn't the song to edit, "" when it is."""
     title = reel.title or reel.caption.split("\n", 1)[0]
@@ -173,6 +180,8 @@ def refused(reel: research.Reel, song: Song, year: int) -> str:
         return LATER_TAKE
     if not names(f"{reel.title}\n{reel.caption}\n{reel.account}", song):
         return NOT_THE_SONG
+    if anothers(reel, title, song):
+        return JUNK_VIDEO
     if reel.long or reel.quality == "low":
         return "too long or low quality"
     reel.artist, reel.usable = song.artist, True
