@@ -1296,6 +1296,17 @@ def run_research(
                 options, settings,
             )  # fmt: skip
             return
+
+        def released(reels):
+            # MusicBrainz's year is the song's first release; a video's own may be a
+            # remaster's or a re-upload's.
+            songs = [(r, research.song_title(r), r.artist, None) for r in reels]
+            return {
+                key: int(found.year)
+                for key, found in songs_facts(songs, settings, progress).items()
+                if found.year_from == "MusicBrainz" and str(found.year).isdigit()
+            }
+
         result = research.run(
             description,
             router.planner,
@@ -1304,6 +1315,7 @@ def run_research(
             progress,
             context=context,
             sites=sites,
+            released=released,
             **options,
         )
         songs = [(r, research.song_title(r), r.artist, None) for r in result.reels]

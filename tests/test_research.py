@@ -1573,3 +1573,72 @@ def test_a_short_youtube_wouldnt_show_is_left_out():
     )  # fmt: skip
     assert [r.code for r in result.reels] == ["yt:SHOWS000001"]
     assert result.left_out["couldn't be looked up"] == 1
+
+
+@pytest.mark.parametrize(
+    ("handle", "words", "asked", "year"),
+    [
+        ("clasicosantesdel2000", "", "", 2000),
+        ("rapbefore2000", "", "", 2000),
+        ("oldies", "text on the reel: canciones antes del año 2000", "", 2000),
+        ("clasicosantesdel2000", "", "boleros from 1975", 2000),
+        ("clasicosantesdel2000", "", "Shakira 2005 hits", None),  # this time they ask later
+        ("voiceshq", "text on the reel: raw vocals", "", None),
+        ("", "text on the reel: before 2000", "", None),  # no account: only their words
+    ],
+)
+def test_a_page_of_music_before_a_year_says_so_in_its_name_or_on_its_reels(
+    handle, words, asked, year
+):
+    context = research.Context(handle=handle, presets={"p": words})
+    assert research.before_year(context, asked) == year
+
+
+def test_an_era_page_searches_beyond_its_artists_and_gets_no_later_or_half_fitting_songs(
+    monkeypatch,
+):
+    monkeypatch.setattr(research, "INSTAGRAM_SHOWN", 1.0)  # these are all Instagram's
+    songs = {"OLD001": 9, "NEW001": 9, "HALF01": 5, "NOYEAR": 7}
+
+    class Era(Planner):
+        def chat_json(self, messages, schema, **kwargs):
+            if "ratings" not in schema["properties"]:
+                return super().chat_json(messages, schema, **kwargs)
+            self.asked.append(messages[-1]["content"])
+            lines = [x for x in messages[-1]["content"].split("\n") if x[:1].isdigit()]
+            return {
+                "ratings": [
+                    {**NAMELESS, "n": n, "song": code, "relevance": songs[code]}
+                    for n, line in enumerate(lines, 1)
+                    for code in songs
+                    if code in line
+                ]
+            }
+
+    llm = Era()
+    run = lambda context: research.run(  # noqa: E731
+        "",
+        lambda: nullcontext(llm),
+        used=set(),
+        seen=set(),
+        progress=lambda message, value: None,
+        find=lambda query, count: [hit(code, code, code) for code in songs],
+        info=lambda url: {"uploader": url, "description": research.code_of(url)},
+        pause=0,
+        context=context,
+        released=lambda reels: {
+            id(r): {"OLD001": 1988, "NEW001": 2002}[r.code]
+            for r in reels
+            if r.code in ("OLD001", "NEW001")
+        },
+    )
+    result = run(research.Context(handle="clasicosantesdel2000"))
+    assert sorted(r.code for r in result.reels) == ["NOYEAR", "OLD001"]
+    assert result.left_out == {"didn't fit": 1, "from 2000 or later": 1}
+    assert "songs first released before 2000" in llm.asked[0]
+    assert "A song from 2000 or later is 0" in llm.asked[-1]
+
+    llm.asked.clear()
+    result = run(research.Context(handle="voiceshq"))  # no era: as before
+    assert sorted(r.code for r in result.reels) == sorted(songs)
+    assert not any("before 2000" in prompt for prompt in llm.asked)

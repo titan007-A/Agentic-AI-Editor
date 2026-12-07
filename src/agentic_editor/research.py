@@ -480,6 +480,27 @@ RATE = (
     "the reel must have.\n\n"
     "What they want: {wish}\n\nTheir presets:\n{presets}\n\nReels:\n{reels}"
 )
+# A page that says it posts what is older than a year ("clasicosantesdel2000",
+# "Rapbefore2000", "canciones antes del 2000" on its reels) wants that, of any artist.
+BEFORE = re.compile(
+    r"(?:antes[\s_.]*del?|before|prima[\s_.]*del?|avant)"
+    r"[\s_.]*(?:(?:el[\s_]+)?año[\s_]+|the[\s_]+year[\s_]+)?((?:19|20)\d0)",
+    re.IGNORECASE,
+)
+ERA_PLAN = (
+    "If what to find is music: @{handle} posts only songs first released before {year}. The "
+    "artists and songs named above are examples, not the whole of it: at most a quarter of the "
+    "searches name them, "
+    "and the rest name many other famous artists and their hit songs from before {year} in "
+    "the same languages and styles, each artist with a song that really is theirs."
+)
+ERA_RATE = (
+    "It posts only music first released before {year}, by any artist: a well-known song of "
+    "its languages and styles from before {year}, sung by its own singer, is exactly it "
+    "(8-10) whether or not that artist is named above. A song from {year} or later is 0. An "
+    "instrumental or someone else's cover, and a reel whose song you can't tell, are at "
+    "most 3."
+)
 ASK = (
     "You find Instagram reels for a video editor who reposts and edits them. Before "
     "searching, ask them up to {count} short questions whose answers would change which "
@@ -868,6 +889,19 @@ def _preset_lines(presets: dict[str, str]) -> str:
     return "\n".join(f"- {name}: {about}" for name, about in presets.items()) or "(none)"
 
 
+def before_year(context: Context, description: str = "") -> int | None:
+    """The year an account's music must be older than, read from its name and the words on
+    its reels; None when it says none, or this time's request asks for a later year."""
+    if not context.handle:
+        return None
+    said = BEFORE.search(" ".join([context.handle, *context.presets.values()]))
+    if said is None:
+        return None
+    year = int(said[1])
+    asked = [int(y) for y in re.findall(r"(?<!\d)(?:19|20)\d\d(?!\d)", description)]
+    return None if any(y > year for y in asked) else year
+
+
 def taste_line(song: str, caption: str, handle: str, reason: str = "") -> str:
     """A reel the person gave feedback on, as the model is told it."""
     what = song or _short(caption, 120) or "a reel"
@@ -1051,6 +1085,8 @@ def plan(llm, description: str, context: Context | None = None) -> Planned:
         )
         fallback = [asked[:120]] if asked else [context.handle]
         fallback += [about.split(";")[0] for about in context.presets.values()]
+        if year := before_year(context, focus):
+            prompt += "\n\n" + ERA_PLAN.format(handle=context.handle, year=year)
     else:
         prompt = PLAN.format(count=MAX_QUERIES, description=focus)
         fallback = [asked[:120]]
@@ -1480,6 +1516,7 @@ def rate(
     reels: list[Reel],
     batch: int = RATE_BATCH,
     context: Context | None = None,
+    year: int | None = None,
 ) -> None:
     """Each reel's relevance, 0-1, from the planning model, with why, its song, what it
     matches and the preset it suits best. A batch it can't rate is tried again in halves;
@@ -1491,6 +1528,8 @@ def rate(
             context.summary or "(not known: go by the presets)"
         )
         wish = f"{wish}\nThat is, {account}" if wish else account
+        if year:
+            wish += "\n" + ERA_RATE.format(year=year)
     if taste := _taste(context, rating=True):
         wish = f"{wish}\n\n{taste}"
     groups = [reels[start : start + batch] for start in range(0, len(reels), batch)]
@@ -1821,13 +1860,16 @@ def run(
     sites: tuple[str, ...] = ("instagram",),
     channel=_channel_shorts,
     songs=_youtube_songs,
+    released: Callable[[list[Reel]], dict[int, int]] | None = None,
 ) -> Result:
     """Search, look up, rate, rank and pick the best few. `planner()` opens the planning
     model, which holds the GPU, so it is opened only to plan and to rate, never while
     waiting on the web. Reels in `used` (already edited), in `seen` (shown by an earlier
     research), the account's own and those that don't fit are left out, so each research
     brings new ones. With whole songs more are looked up and given (SONGS_REELS,
-    SONGS_SHOWN), and only those the model says are a song's own video to edit."""
+    SONGS_SHOWN), and only those the model says are a song's own video to edit. For an
+    account of music before a year (before_year), `released` gives the years the reels'
+    songs came out, by id(reel), and the later ones are left out."""
     context = context or Context()
     sites = reachable(sites)
     progress("planning the searches", 0.02)
@@ -1889,6 +1931,7 @@ def run(
         r.unfit = not_wanted(r, bool(music) or many, wants_ai)
     unfit.update(r.unfit for r in reels if r.unfit)
     reels = [r for r in reels if not r.unfit]
+    year = before_year(context, description) if music or many else None
     progress(f"rating {len(reels)} reels", 0.7)
     if reels:
         with planner() as llm:
@@ -1896,7 +1939,7 @@ def run(
             wanted = description.strip()
             if brief:
                 wanted = f"{brief} (their words: {wanted})" if wanted else brief
-            rate(llm, wanted, reels, context=context)
+            rate(llm, wanted, reels, context=context, year=year)
     judge_songs(reels)
     unfit.update(r.unfit for r in reels if r.unfit)
     reels = [r for r in reels if not r.unfit]
@@ -1915,12 +1958,19 @@ def run(
     # then they all are, as half relevant, rather than nothing.
     rated = any(r.relevance is not None for r in reels)
     left_out["couldn't be rated"] = sum(r.relevance is None for r in reels) if rated else 0
-    least = ASKED_FIT if description.strip() else MIN_FIT
+    # An era page takes any artist's song of its time as exactly it, so "only related" is
+    # not enough there.
+    least = ASKED_FIT if description.strip() or year else MIN_FIT
     fitting = [
         r for r in reels
         if (r.relevance is None and not rated) or (r.relevance or 0) >= least - 1e-9
     ]  # fmt: skip
     left_out["didn't fit"] = len(reels) - len(fitting) - left_out["couldn't be rated"]
+    if year and released:
+        came_out = released(fitting)
+        late = {id(r) for r in fitting if came_out.get(id(r), 0) >= year}
+        left_out[f"from {year} or later"] = len(late)
+        fitting = [r for r in fitting if id(r) not in late]
     suggest(fitting, context)
     spread(fitting)
     # Only the person's own words (and answers) free an artist: the model's brief may name
