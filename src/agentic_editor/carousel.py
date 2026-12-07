@@ -942,18 +942,19 @@ def make(
             slide = Slide(slide_text(sentence), sentence)
             if all(norm(slide.text) != norm(s.text) for s in out.slides):
                 out.slides.append(slide)
-        progress("checking every slide against a second source")
-        for slide in out.slides:
-            check(slide, first["text"], second, singer, web.confirm)
-        missing = sorted(
-            n
-            for n in names_numbers(out.cover)
-            if n not in norm(first["text"]) or n not in norm(second)
-        )
-        out.cover_why = (
-            ("names or numbers not in both sources: " + ", ".join(missing)) if missing else ""
-        )
-        kept = out.kept
+    # Outside the model: searching for second sources takes minutes, and an open model
+    # holds the GPU that videos wait for.
+    progress("checking every slide against a second source")
+    for slide in out.slides:
+        check(slide, first["text"], second, singer, web.confirm)
+    missing = sorted(
+        n for n in names_numbers(out.cover) if n not in norm(first["text"]) or n not in norm(second)
+    )
+    out.cover_why = (
+        ("names or numbers not in both sources: " + ", ".join(missing)) if missing else ""
+    )
+    kept = out.kept
+    with planner() as llm:
         meanings = gloss(llm, [out.cover] + [s.text for s in kept] + [s.quote for s in kept])
     out.cover_meaning = meanings[0] if meanings else ""
     for n, slide in enumerate(kept):
