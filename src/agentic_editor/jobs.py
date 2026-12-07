@@ -26,6 +26,7 @@ from agentic_editor import (
     fun,
     names,
     niche,
+    parts,
     pipeline,
     research,
     shazam,
@@ -122,6 +123,9 @@ class Tracker:
                 line = f"song: {songfacts.Facts(**facts).line()}"
                 db.add(Event(job_id=self.job_id, stage="song", message=line, progress=self.value))
                 db.commit()
+            return
+        if stage == "parts":  # one preset makes this many videos, not one (pipeline.in_parts)
+            self.outputs += max(0, int(message) - 1)
             return
         # A job that got the GPU or encoder it waited for is back at the stage it was at.
         if stage == "resume":
@@ -362,6 +366,8 @@ def run_job(job_id: str, Session: sessionmaker, settings: Settings, run=pipeline
                         doubts=out.doubts,
                         caption_song=out.song[0] if out.song else "",
                         caption_artist=out.song[1] if out.song else "",
+                        caption=out.caption or None,
+                        caption_status="done" if out.caption else None,
                     )
                 )
             job.status, job.stage, job.progress = "done", "done", 1.0
@@ -371,6 +377,9 @@ def run_job(job_id: str, Session: sessionmaker, settings: Settings, run=pipeline
             except Exception:  # the videos are made; only their folder is missing
                 log.exception("job %s: couldn't put its videos in the feed's folder", job_id)
             fun.record(db, list(job.outputs), job.owner_id)
+            for output in job.outputs:
+                if output.caption:
+                    fun.mark(db, output.id, captioned=True)
             # Some versions made and some not is still a finished job; the rest is in its error.
             job.error = "; ".join(result.failures) or None
             message = "all presets rendered" if not result.failures else "rendered, with failures"
@@ -743,7 +752,12 @@ def _write_caption(output_id: int, Session: sessionmaker, settings: Settings, ro
                     db.commit()
             song_from_caption(job_id, song, artist, path, Session, settings)
 
-        if source_ref.startswith(studio.SOURCE):  # an animation's caption is its Plan's
+        number = edl.get("part")
+        if number and preset and preset.parts.enabled and not topic and not named[0]:
+            # A part's caption is the preset's own ("Part 2"): nothing to write it from.
+            text = parts.caption(preset.parts, number, edl.get("parts") or number)
+            written = caption.Written(text, [], [])
+        elif source_ref.startswith(studio.SOURCE):  # an animation's caption is its Plan's
             written = studio.caption_of(source_ref.removeprefix(studio.SOURCE), Session)
         elif wanted.about == "original" and not topic and not named[0]:
             written = original_caption(description, source_ref)

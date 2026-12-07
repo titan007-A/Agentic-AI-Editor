@@ -292,6 +292,8 @@ class JobRequest(BaseModel):
 class RegenerateRequest(BaseModel):
     preset: str
     notes: str | None = None
+    # For a preset that cuts into parts: make just this one again.
+    part: int | None = Field(default=None, ge=1)
 
 
 class LabelsRequest(BaseModel):
@@ -2384,7 +2386,8 @@ def create_app(
             raise HTTPException(422, f"unknown preset {body.preset}")
         within_limit(owner, session)
         # The new notes say what should change; the earlier instruction still stands.
-        notes = "\n".join(n.strip() for n in (job.notes, body.notes) if n and n.strip())
+        part = f"part: {body.part}" if body.part else None
+        notes = "\n".join(n.strip() for n in (job.notes, part, body.notes) if n and n.strip())
         new = enqueue(
             session,
             source=job.source,
@@ -2445,7 +2448,9 @@ def create_app(
         )
 
     def download_name(output) -> str:
-        return re.sub(r"[^\w.-]+", "-", f"{output.job.title or 'video'}-{output.preset}")[:100]
+        part = (output.edl or {}).get("part")
+        tail = f"-{output.preset}" + (f"-part-{part:02d}" if part else "")
+        return re.sub(r"[^\w.-]+", "-", output.job.title or "video")[: 100 - len(tail)] + tail
 
     @app.get("/api/outputs/{output_id}/video")
     def video(output_id: int, account: User, session: DB, download: bool = False) -> FileResponse:

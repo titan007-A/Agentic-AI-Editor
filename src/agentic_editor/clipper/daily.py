@@ -216,7 +216,8 @@ def run(
                 (h.slug, h.stream_id)
                 for h in db.scalars(select(KickHunt).where(KickHunt.owner_id == owner_id))
             }
-        editing = [n for n, p in have.items() if not p.download_only] or list(have)
+        editing = [n for n, p in have.items() if not (p.download_only or p.parts.enabled)]
+        editing = editing or list(have)
         full = FULL if FULL in have else editing[0]
         chosen = FACECAM if FACECAM in have else full  # each clip picks its layout
         picked: list[Picked] = []

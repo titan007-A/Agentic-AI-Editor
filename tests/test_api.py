@@ -3197,3 +3197,12 @@ def test_reel_links_are_not_taken_for_pages():
         "https://youtu.be/abc",
     ):
         assert not api.INSTAGRAM_PAGE.match(link), link
+
+
+def test_regenerating_one_part_asks_for_that_part_only(env):
+    first = start(env.client, presets=("story-parts-16x9",))[0]
+    env.client.post(
+        f"/api/jobs/{first['id']}/regenerate",
+        json={"preset": "story-parts-16x9", "part": 3},
+    )
+    assert env.calls[-1]["notes"] == "part: 3"

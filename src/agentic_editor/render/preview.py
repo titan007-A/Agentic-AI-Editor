@@ -16,6 +16,7 @@ from agentic_editor import subtitles
 from agentic_editor.edl import Cue
 from agentic_editor.presets import Preset
 from agentic_editor.render import compose, mark, split, text
+from agentic_editor.render import parts as part_render
 from agentic_editor.render.video import Cut, picture_cut, picture_shift
 from agentic_editor.settings import Settings
 
@@ -244,6 +245,8 @@ def render_checked(
     preset: Preset, settings: Settings, shape: Shape = "16:9"
 ) -> tuple[bytes, list[str]]:
     """The preview as a JPEG, and what looks wrong in it, in words a person can act on."""
+    if preset.parts.enabled:
+        return _part_preview(preset, settings, shape)
     face = compose.text_face(settings, None)
     source = SHAPES[shape]
     preset = compose.moved_layout(preset, face)  # as a render lays it out
@@ -435,6 +438,48 @@ def render_checked(
     out = io.BytesIO()
     image.save(out, "JPEG", quality=82)
     return out.getvalue(), list(dict.fromkeys(notes))
+
+
+def _part_preview(preset: Preset, settings: Settings, shape: Shape) -> tuple[bytes, list[str]]:
+    """The first part of a video cut into parts: the whole picture fitted in the frame, and
+    the very overlay a render lays over it."""
+    frame, source = preset.size, SHAPES[shape]
+    image = Image.new("RGB", frame, preset.framing.background)
+    scale = min(frame[0] / source[0], frame[1] / source[1])
+    size = (round(source[0] * scale / 2) * 2, round(source[1] * scale / 2) * 2)
+    image.paste(
+        stand_in(source).resize(size, Image.Resampling.LANCZOS),
+        ((frame[0] - size[0]) // 2, (frame[1] - size[1]) // 2),
+    )
+    notes: list[str] = []
+    # Sample words for the preset's own fields; the part's number and the label are real.
+    shown = preset.model_copy(
+        update={
+            "text_blocks": [
+                b.filled(_part_sample(b.text), _part_sample) for b in preset.text_blocks
+            ]
+        }
+    )
+    with tempfile.TemporaryDirectory() as folder:
+        png, placed = part_render.overlay(
+            shown, 1, 6, settings, Path(folder) / "part.png", "channel", notes
+        )
+        _lay(image, png)
+    for i, a in enumerate(placed):
+        for b in placed[i + 1 :]:
+            rows = min(a.band[1], b.band[1]) - max(a.band[0], b.band[0])
+            one, other = a.columns(frame[0]), b.columns(frame[0])
+            if rows > 2 and min(one[1], other[1]) - max(one[0], other[0]) > 2:
+                notes.append(f'"{a.lines[0]}" and "{b.lines[0]}" overlap.')
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=82)
+    return out.getvalue(), list(dict.fromkeys(notes))
+
+
+def _part_sample(words: str) -> str:
+    """sample_text, leaving the fields a part fills itself."""
+    own = {"part", "parts", "channel", "CHANNEL"}
+    return FIELD.sub(lambda m: m[0] if m[1] in own else sample_text(m[0]), words)
 
 
 def _wide_overlap(block: text.Placed, box: tuple[int, int, int, int], width: int) -> bool:

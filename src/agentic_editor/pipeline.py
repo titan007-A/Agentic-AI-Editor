@@ -7,11 +7,13 @@ Each model is unloaded before the next stage starts."""
 import functools
 import json
 import logging
+import re
 import secrets
+import shutil
 import subprocess
 from collections.abc import Callable
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import httpx
@@ -26,6 +28,7 @@ from agentic_editor import (
     headline,
     hooks,
     names,
+    parts,
     review,
     shazam,
     silence,
@@ -35,10 +38,18 @@ from agentic_editor import (
     trim,
 )
 from agentic_editor.agent import LANGUAGES
+from agentic_editor.analysis import audio as audio_levels
 from agentic_editor.analysis import facecam as camera_finder
-from agentic_editor.analysis import faces, ocr, onscreen, subjects, watermarks
+from agentic_editor.analysis import faces, ocr, onscreen, scenes, subjects, watermarks
 from agentic_editor.analysis.watermarks import Watermark
-from agentic_editor.analyze import Analysis, analyze, file_hash, with_silences
+from agentic_editor.analyze import (
+    Analysis,
+    analyze,
+    cached,
+    file_hash,
+    transcript_file,
+    with_silences,
+)
 from agentic_editor.backends import Backends
 from agentic_editor.clipper import hunt as kick_hunt
 from agentic_editor.cuts import clean_edl
@@ -49,10 +60,12 @@ from agentic_editor.planner import overlap, pick_emphasis, plan_variants, plan_w
 from agentic_editor.presets import Preset
 from agentic_editor.render import audio, compose
 from agentic_editor.render import facecam as panels
+from agentic_editor.render import parts as part_render
 from agentic_editor.render.audio import measure_loudness
 from agentic_editor.render.video import crop_size
 from agentic_editor.router import ModelRouter
 from agentic_editor.settings import Settings, get_settings
+from agentic_editor.transcript import Transcript
 
 log = logging.getLogger(__name__)
 
@@ -80,6 +93,8 @@ class Output:
     doubts: list[str] = field(default_factory=list)
     # (song, artist) for a preset that names them, so its post caption is about that song.
     song: tuple[str, str] | None = None
+    # The post caption, for a preset that sets it itself (a part's "Part 2"): ready at once.
+    caption: str = ""
 
 
 @dataclass
@@ -1013,12 +1028,12 @@ def edit(
     progress: Progress,
     run_id: str,
 ) -> Result:
-    """Every preset's version of the video. A preset that only upscales (preset.upscale)
-    or only downloads (preset.download_only) is made from the whole video by itself; the
-    others are edited together (edit_presets), and one side failing doesn't lose what the
-    other made."""
-    upscaling = [p for p in presets if p.upscale.enabled or p.download_only]
-    if not upscaling:
+    """Every preset's version of the video. A preset that only upscales (preset.upscale),
+    only downloads (preset.download_only) or cuts it into parts (preset.parts) is made
+    from the whole video by itself; the others are edited together (edit_presets), and one
+    side failing doesn't lose what the other made."""
+    alone = [p for p in presets if p.upscale.enabled or p.download_only or p.parts.enabled]
+    if not alone:
         return edit_presets(source, work_dir, presets, settings, backends, notes, progress,
                             run_id)  # fmt: skip
     out_dir = settings.media_dir / "outputs" / work_dir.name / run_id
@@ -1026,17 +1041,26 @@ def edit(
     outputs: list[Output] = []
     failures: list[str] = []
     errors: list[Exception] = []
-    for preset in upscaling:
+    only_part, rest_notes = part_from_notes(notes)
+    for preset in alone:
         try:
-            if preset.download_only:
+            if preset.parts.enabled:
+                made = in_parts(source, work_dir, preset, out_dir, settings, backends,
+                                rest_notes, only_part, progress)  # fmt: skip
+                outputs += made.outputs
+                failures += made.failures
+                errors += [RuntimeError(f) for f in made.failures]
+            elif preset.download_only:
                 outputs.append(original(source, preset, out_dir, progress, settings, backends))
             else:
                 outputs.append(upscaled(source, preset, out_dir, settings, backends, progress))
         except Exception as exc:
-            log.exception("upscaling %s failed", preset.name)
+            log.exception("%s failed", preset.name)
             failures.append(f"{preset.name}: {type(exc).__name__}: {exc}")
             errors.append(exc)
-    rest = [p for p in presets if not (p.upscale.enabled or p.download_only)]
+    rest = [p for p in presets if p not in alone]
+    if any(p.parts.enabled for p in alone):
+        notes = rest_notes
     if rest:
         try:
             edited = edit_presets(source, work_dir, rest, settings, backends, notes, progress,
@@ -1188,6 +1212,160 @@ def upscaled(
     (out_dir / f"{preset.name}.edl.json").write_text(edl.model_dump_json(indent=2))
     progress("done", f"{preset.name} -> {dest}")
     return Output(preset.name, dest, edl, "upscale", thumbnail)
+
+
+PART_LINE = re.compile(r"^\s*part\s*:\s*(\d+)\s*$", re.I | re.M)
+
+
+def part_from_notes(notes: str | None) -> tuple[int | None, str | None]:
+    """The one part a "part: 3" line in the notes asks for (the last such line wins), and
+    the notes without those lines."""
+    if not notes:
+        return None, notes
+    found = PART_LINE.findall(notes)
+    rest = PART_LINE.sub("", notes).strip() or None
+    return (int(found[-1]) if found else None), rest
+
+
+def part_cuts(
+    source: download.Source,
+    work_dir: Path,
+    preset: Preset,
+    duration: float,
+    has_audio: bool,
+    settings: Settings,
+    backends: Backends,
+    progress: Progress,
+) -> list[parts.Boundary]:
+    """Where the video is cut into the preset's parts, kept with the video so a part made
+    again later starts and ends where it did."""
+    length = preset.parts.length
+    if parts.count(duration, length) == 1:
+        return []
+
+    def find() -> list[dict]:
+        words, quiet = [], []
+        if has_audio:
+            wav = work_dir / "audio.wav"
+            if not wav.exists():
+                progress("analyze", "extracting audio")
+                ffmpeg.extract_audio(source.path, wav)
+            router = ModelRouter(settings, backends, progress)
+            language = preset.audio.language
+
+            def hear():
+                progress("transcribe", "listening for where sentences end")
+                return router.transcribe(wav, language).model_dump()
+
+            transcript = cached(transcript_file(work_dir, "original", router, language), hear)
+            words = Transcript.model_validate(transcript).words
+            quiet = audio_levels.pauses(ffmpeg.read_audio(wav, 16000), 16000)
+        progress("analyze", "looking for scene changes near the cuts")
+        changes = []
+        for start, end in parts.windows(duration, length):
+            changes += scenes.detect_cuts_between(source.path, start, end)
+        return [asdict(b) for b in parts.boundaries(duration, length, words, quiet, changes)]
+
+    found = cached(work_dir / f"parts-v1-{length}.json", find)
+    return [parts.Boundary(**b) for b in found]
+
+
+def in_parts(
+    source: download.Source,
+    work_dir: Path,
+    preset: Preset,
+    out_dir: Path,
+    settings: Settings,
+    backends: Backends,
+    notes: str | None,
+    only: int | None,
+    progress: Progress,
+) -> Result:
+    """The whole video as consecutive parts (presets.Parts), or just part `only` of them.
+    A part that can't be made doesn't lose the others."""
+    progress("analyze", f"analyzing {source.title}")
+    info = ffmpeg.probe(source.path)
+    texts, notes = names.texts_from_notes(notes)
+    preset = names.with_texts(preset, texts)
+    ignored = []
+    if notes and notes.strip():
+        ignored = ["instructions aren't applied to parts; change the preset's settings instead"]
+    cuts = part_cuts(source, work_dir, preset, info.duration, info.has_audio, settings,
+                     backends, progress)  # fmt: skip
+    fps = info.fps or preset.fps
+    # On the source's own frames, so no frame is shown in two parts or in neither.
+    edges = [0.0, *(round(c.time * fps) / fps for c in cuts), info.duration]
+    total = len(edges) - 1
+    if only is not None and not 1 <= only <= total:
+        raise ValueError(f"there is no part {only}: this video makes {total} part(s)")
+    wanted = [only] if only else list(range(1, total + 1))
+    progress("parts", str(len(wanted)))
+    channel = names.channel_of(source.url, source.uploader)
+    work = out_dir / f"{preset.name}-work"
+    work.mkdir(parents=True, exist_ok=True)
+    outputs: list[Output] = []
+    failures: list[str] = []
+    try:
+        sound = None
+        if info.has_audio:
+            progress("render", "evening out the loudness")
+            # Once for the whole video, so every part is as loud as the one before it.
+            whole = ffmpeg.extract_audio(source.path, work / "whole.wav", audio.SAMPLE_RATE)
+            sound = work / "sound.wav"
+            audio.normalize_loudness(
+                whole, sound, preset.audio.loudness_lufs, preset.audio.true_peak_db
+            )
+            whole.unlink()
+        for number in wanted:
+            name = f"{preset.name}-part-{number:02d}"
+            start, end = edges[number - 1], edges[number]
+            dest = out_dir / f"{name}.mp4"
+            try:
+                progress("render", f"rendering part {number} of {total}")
+                layer, _ = part_render.overlay(
+                    preset, number, total, settings, work / f"{name}.png", channel
+                )
+                with slots.encoding(progress=progress):
+                    part_render.render(source.path, sound, layer, dest, preset, backends,
+                                       start, end - start, fps)  # fmt: skip
+                length = ffmpeg.probe(dest).duration
+                if abs(length - (end - start)) > 1.0:
+                    raise RuntimeError(f"it came out {length:.1f}s, not {end - start:.1f}s")
+            except Exception as exc:
+                log.exception("%s failed", name)
+                dest.unlink(missing_ok=True)
+                failures.append(f"{name}: {type(exc).__name__}: {exc}")
+                continue
+            thumbnail = out_dir / f"{name}-thumb.jpg"
+            try:
+                ffmpeg.run(["-y", "-ss", f"{length / 3:.2f}", "-i", str(dest), "-frames:v",
+                            "1", "-vf", "scale=720:-2", "-q:v", "3", str(thumbnail)])  # fmt: skip
+            except ffmpeg.FFmpegError as exc:
+                log.warning("no thumbnail for %s: %s", name, exc)
+                thumbnail = None
+            ends = cuts[number - 1] if number < total else None
+            why = f"ends {ends.why}" if ends else "ends with the video"
+            doubts = list(ignored)
+            if ends is not None and not ends.clean:
+                doubts.append(f"part {number} may end mid-sentence: {ends.why}")
+            edl = EDL(
+                clips=[Clip(start=start, end=end, reason=why)],
+                title=f"{source.title} - {parts.label(preset.parts, number, total)}",
+                crop_mode="none",
+                part=number,
+                parts=total,
+                decisions=[f"part {number} of {total}, {why}", *ignored],
+                doubts=doubts,
+            )
+            (out_dir / f"{name}.edl.json").write_text(edl.model_dump_json(indent=2))
+            made = Output(preset.name, dest, edl, "parts", thumbnail, doubts=doubts)
+            made.confidence = 0.6 if doubts else 1.0
+            made.caption = parts.caption(preset.parts, number, total)
+            outputs.append(made)
+            progress("done", f"{name} -> {dest}")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return Result(source.title, outputs, failures)
 
 
 def edit_presets(
