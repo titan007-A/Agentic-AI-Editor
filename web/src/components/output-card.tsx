@@ -79,9 +79,10 @@ export function OutputCard({
       <CardHeader>
         <CardTitle className="flex items-center justify-between gap-2">
           <span className="truncate">
+            {/* First, so a long preset name never cuts the number off. */}
+            {part ? `Part ${part} of ${output.edl.parts} · ` : ""}
             {output.preset_label || output.preset}
             {output.edl.variant ? ` · version ${"ABCDE"[output.edl.variant]}` : ""}
-            {part ? ` · part ${part} of ${output.edl.parts}` : ""}
           </span>
           <span className="shrink-0 text-xl font-medium text-muted-foreground">
             {seconds(output.duration)}
