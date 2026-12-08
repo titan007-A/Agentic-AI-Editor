@@ -75,6 +75,10 @@ class Job(Base):
     parent_id: Mapped[str | None] = mapped_column(String(12))
     # False: the person chose to keep the whole video, not cut to the preset's length.
     trim: Mapped[bool] = mapped_column(default=True)
+    # For a job started on the Parts tab: what was chosen there (presets.PARTS_CHOICES),
+    # laid over the shipped parts preset when it runs (presets.parts_tab). None: a job
+    # made with a preset of its owner's.
+    parts: Mapped[dict | None] = mapped_column(JSON)
     # When a worker took it up: whose turn is next goes by who was served last.
     started_at: Mapped[datetime | None]
     # Queued but not before then: YouTube asked this computer to wait (jobs.wait_for_youtube).

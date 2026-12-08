@@ -22,10 +22,11 @@ from agentic_editor.db import User as Account
 # Instagram page that finds, edits, checks and posts its own reels (channel/).
 # story_posts: the Posts tab, story carousels about singers (carousel.py).
 # video_limits: on the People page, how many videos each person may make a day (limits.py).
+# parts_tab: the Parts tab, one long video cut into consecutive parts (parts.py).
 FEATURES = (
     "trial_reel", "fun", "niche_finder", "trim_choice", "youtube_songs", "dm_queue",
     "animation_studio", "kick_clipper", "channel_autopilot", "video_limits",
-    "story_posts",
+    "story_posts", "parts_tab",
 )  # fmt: skip
 DEFAULT_USERS = ("siddhant",)
 # Features first tried by other accounts than DEFAULT_USERS.
@@ -42,6 +43,9 @@ DEFAULTS = {
     "channel_autopilot": ("siddhant", "siddhant-content"),
     "video_limits": ("siddhant", "prajjwal"),
     "story_posts": ("siddhant", "ujjwal"),
+    # Everyone: the tab is where parts are made now that the parts preset is out of the
+    # lists (presets.hidden), and the admins and the employees given it all had that preset.
+    "parts_tab": (EVERYONE,),
 }
 
 

@@ -106,7 +106,18 @@ from agentic_editor.download import (
 from agentic_editor.ffmpeg import probe as ffmpeg_probe
 from agentic_editor.llm import LLMError
 from agentic_editor.pipeline import UPLOAD_PREFIX
-from agentic_editor.presets import Preset, load_presets, save_preset
+from agentic_editor.presets import (
+    PARTS_CHOICES,
+    PARTS_TAB,
+    PARTS_TAB_LABEL,
+    Preset,
+    hidden,
+    load_presets,
+    parts_base,
+    parts_tab,
+    pickable,
+    save_preset,
+)
 from agentic_editor.render import preview
 from agentic_editor.render.fonts import MissingGlyphs
 from agentic_editor.router import ModelRouter
@@ -287,6 +298,20 @@ class JobRequest(BaseModel):
     notes: str | None = None
     # False keeps the whole video instead of cutting it to the preset's length.
     trim: bool = True
+
+
+class PartsRequest(BaseModel):
+    """A job started on the Parts tab: the videos, and what the tab lets a person choose
+    (presets.PARTS_CHOICES). What isn't sent is as the shipped parts preset has it; the
+    values are checked as a preset's parts are (presets.Parts)."""
+
+    sources: list[str] = Field(min_length=1)
+    shortest: int | None = None
+    longest: int | None = None
+    label: str | None = None
+    last_label: str | None = None
+    position: str | None = None
+    page_name: str | None = None
 
 
 class RegenerateRequest(BaseModel):
@@ -713,6 +738,8 @@ class OutputView(BaseModel):
     posts: list[dict] = []
 
 
+# The Parts tab lists this many of a person's jobs.
+PARTS_LISTED = 30
 # A failure line in a job's error (pipeline.edit): "<preset>: UnnamedSong: ...".
 UNNAMED = re.compile(r"([a-z0-9][a-z0-9-]*): UnnamedSong:")
 
@@ -731,6 +758,8 @@ class JobView(BaseModel):
     created_at: datetime
     # False when the person chose to keep the whole video (JobRequest.trim).
     trim: bool = True
+    # What was chosen on the Parts tab, for a job started there (Job.parts); else None.
+    parts: dict | None = None
     outputs: list[OutputView] = []
     # Presets that couldn't name the song: the job page asks for it, then regenerates.
     unnamed: list[str] = []
@@ -797,6 +826,7 @@ def job_view(
         parent_id=job.parent_id,
         created_at=job.created_at,
         trim=job.trim,
+        parts=job.parts,
         outputs=outputs,
         owner=owner,
         unnamed=UNNAMED.findall(job.error or ""),
@@ -1020,6 +1050,8 @@ def create_app(
         `names`, `labels` (a cache), `etas`, its outputs' Buffer `posts` and the strike list
         (`listed`) worked out once, so a long one doesn't look each owner up again."""
         shown = preset_labels(job.owner_id, session, labels)
+        if job.parts is not None:  # the tab's name, not that of a preset they may have
+            shown = {**shown, PARTS_TAB: PARTS_TAB_LABEL}
         left = None
         if job.status in ("queued", "running"):
             if etas is None:
@@ -1255,8 +1287,15 @@ def create_app(
         return sorted(p.stem for p in settings.fonts_dir.glob("*.[ot]tf"))
 
     @app.get("/api/presets")
-    def list_presets(account: User, session: DB, owner: str | None = None) -> list[dict]:
-        return [p.model_dump(mode="json") for p in presets(whose(account, owner, session)).values()]
+    def list_presets(
+        account: User, session: DB, owner: str | None = None, hidden: bool = False
+    ) -> list[dict]:
+        """The presets to pick one from. `hidden` adds the ones left out of every such list
+        (presets.hidden), for an admin's preset editor."""
+        found = presets(whose(account, owner, session))
+        if not (hidden and account.role == accounts.ADMIN):
+            found = pickable(found)
+        return [p.model_dump(mode="json") for p in found.values()]
 
     @app.get("/api/presets/schema")
     def preset_schema(_: User) -> dict:
@@ -1351,6 +1390,8 @@ def create_app(
         if name not in presets(target):
             raise HTTPException(404, "no such preset")
         folder = presets_dir(target)
+        if (folder / f"{name}.yaml").resolve() == parts_base().resolve():
+            raise HTTPException(409, "the Parts tab makes its videos with this preset")
         (folder / f"{name}.yaml").unlink()
         # Its Buffer channels go with it, for everyone who had it (admins share one folder).
         for account in everyone(session):
@@ -1525,6 +1566,62 @@ def create_app(
                 )
             )
         return [view(j, account, session) for j in created]
+
+    def parts_on(account: Account, session: Session) -> None:
+        if not features.enabled(account, "parts_tab", session):
+            raise HTTPException(403, "not on for this account yet")
+
+    @app.post("/api/parts")
+    def create_parts(body: PartsRequest, account: User, session: DB) -> list[JobView]:
+        """Each video as consecutive parts: a job like any other, made with the shipped
+        parts preset and the tab's choices (Job.parts) instead of a preset of the person's."""
+        parts_on(account, session)
+        asked = body.model_dump(exclude={"sources"}, exclude_none=True)
+        try:
+            spec = parts_tab(asked).parts
+        except ValidationError as exc:
+            raise HTTPException(422, json.loads(exc.json(include_url=False))) from exc
+        # All of them kept with the job, so a part made again later is cut as these were.
+        chosen = {name: getattr(spec, name) for name in PARTS_CHOICES}
+        sources = list(dict.fromkeys(s.strip() for s in body.sources if s.strip()))
+        for source in sources:  # all of them before any job starts
+            check_source(source)
+        within_limit(account, session, len(sources))
+        created = [
+            enqueue(
+                session,
+                source=source,
+                title=source if source.startswith("http") else "",
+                presets=[PARTS_TAB],
+                parts=chosen,
+                owner_id=account.id,
+            )
+            for source in sources
+        ]
+        return [view(j, account, session) for j in created]
+
+    @app.get("/api/parts")
+    def list_parts(account: User, session: DB) -> list[JobView]:
+        """The account's own jobs that cut a video into parts, newest first: the tab's, and
+        the ones made earlier with a parts preset of theirs."""
+        parts_on(account, session)
+        earlier = {name for name, preset in presets(account).items() if hidden(preset)}
+        query = select(Job).options(selectinload(Job.outputs)).where(Job.owner_id == account.id)
+        rows = [
+            job
+            for job in session.scalars(query.order_by(Job.created_at.desc()).limit(500))
+            if job.parts is not None or earlier.intersection(job.presets)
+        ][:PARTS_LISTED]
+        names = render_names(account, session)
+        labels: dict = {}
+        etas = eta.estimates(session, settings.max_concurrent_jobs)
+        posts = buffer_posts.for_outputs(session, [o.id for j in rows for o in j.outputs])
+        listed = strikes.listed(session)
+        return [
+            view(j, account, session, names=names, labels=labels, etas=etas, posts=posts,
+                 listed=listed)
+            for j in rows
+        ]  # fmt: skip
 
     def draft_view(draft: StyleDraft) -> StyleDraftView:
         return StyleDraftView(**{k: getattr(draft, k) for k in StyleDraftView.model_fields})
@@ -2382,7 +2479,9 @@ def create_app(
         job = find_job(job_id, session, account)
         # The job's owner's presets: an admin regenerating an employee's job uses theirs.
         owner = session.get(Account, job.owner_id) if job.owner_id else None
-        if body.preset not in presets(owner):
+        # A job from the Parts tab is made again with what was chosen there.
+        from_tab = job.parts is not None and body.preset == PARTS_TAB
+        if body.preset not in presets(owner) and not from_tab:
             raise HTTPException(422, f"unknown preset {body.preset}")
         within_limit(owner, session)
         # The new notes say what should change; the earlier instruction still stands.
@@ -2395,6 +2494,7 @@ def create_app(
             presets=[body.preset],
             notes=notes or None,
             trim=job.trim,
+            parts=job.parts if from_tab else None,
             parent_id=job.id,
             owner_id=job.owner_id,
         )
@@ -2519,6 +2619,14 @@ def create_app(
             found.channels = channels
         session.commit()
 
+    def linkable(account: Account, session: Session) -> dict[str, str]:
+        """What channels can be kept for, by name, with the name shown: the account's
+        presets, and the Parts tab's videos for an account that has the tab."""
+        found = {name: p.label for name, p in presets(account).items()}
+        if features.enabled(account, "parts_tab", session):
+            found[PARTS_TAB] = PARTS_TAB_LABEL
+        return found
+
     def reachable(rows: list[BufferKeyRow]) -> dict[str, BufferKeyRow]:
         """Each channel and the key to post to it with: a working key first, else the one
         added first."""
@@ -2538,8 +2646,10 @@ def create_app(
         return {
             "keys": [key_view(row) for row in rows],
             "presets": [
-                {"name": p.name, "label": p.label, "channels": links.get(p.name, [])}
-                for p in sorted(presets(account).values(), key=lambda p: p.label.casefold())
+                {"name": name, "label": label, "channels": links.get(name, [])}
+                for name, label in sorted(
+                    linkable(account, session).items(), key=lambda item: item[1].casefold()
+                )
             ],
         }
 
@@ -2590,7 +2700,7 @@ def create_app(
     async def link_preset_channels(
         name: str, body: PresetChannelsRequest, me: User, session: DB
     ) -> dict:
-        if name not in presets(me):
+        if name not in linkable(me, session):
             raise HTTPException(404, "no such preset")
         wanted = list(dict.fromkeys(body.channels))
         known = reachable(buffer_rows(me, session))
@@ -2619,11 +2729,15 @@ def create_app(
                 args=(make_session, settings, pub),
                 daemon=True,
             ).start()
-        preset = presets(who).get(output.preset)
+        label = (
+            PARTS_TAB_LABEL
+            if output.job.parts is not None
+            else linkable(who, session).get(output.preset, output.preset)
+        )
         return {
             "keys": state["keys"],
             "preset": output.preset,
-            "preset_label": preset.label if preset else output.preset,
+            "preset_label": label,
             "linked": preset_links(who, session).get(output.preset, []),
             "owner": None if who.id == me.id else who.username,
         }
@@ -2783,7 +2897,7 @@ def create_app(
             fun.mark(session, output.id, posted=1)
         # Only the preset's own person changes its links, not an admin posting for them.
         mine_now = who.id == me.id
-        if body.remember and mine_now and presets(who).get(output.preset) is not None:
+        if body.remember and mine_now and output.preset in linkable(who, session):
             link_preset(who, output.preset, wanted, session)
         session.commit()
         log.info(
@@ -3708,8 +3822,8 @@ def create_app(
     def assigned(target: Account, me: Account) -> dict:
         """The admin's presets, each marked if the employee has it, and the presets only
         the employee has (theirs alone; assigning never touches them)."""
-        theirs = presets(target)
-        mine = presets(me)
+        theirs = pickable(presets(target))
+        mine = pickable(presets(me))
         return {
             "presets": [{"name": n, "label": p.label, "has": n in theirs} for n, p in mine.items()],
             "own": [{"name": n, "label": p.label} for n, p in theirs.items() if n not in mine],
@@ -3731,7 +3845,8 @@ def create_app(
         copied to them (and, with replace, the ones they have are refreshed), and the
         unticked ones they have are removed. Presets only they have are left alone."""
         target = managed(account_id, me, session)
-        mine = presets(me)
+        # Not the ones out of the lists (presets.hidden): a copy an employee has stays.
+        mine = pickable(presets(me))
         unknown = sorted(set(body.names) - set(mine))
         if unknown:
             raise HTTPException(422, f"no such preset: {', '.join(unknown)}")

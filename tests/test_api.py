@@ -2734,7 +2734,8 @@ def test_an_admins_private_presets_are_seen_by_them_and_the_primary_account_only
     prajjwal, arham = clients["prajjwal"], clients["arham"]
     people = {a["username"]: a for a in boss.get("/api/admin/users").json()}
     url = f"/api/admin/users/{people['prajjwal']['id']}/private-presets"
-    shared = sorted(p["name"] for p in boss.get("/api/presets").json())
+    # Every one, the preset out of the lists too (presets.hidden): the copies are counted.
+    shared = sorted(p["name"] for p in boss.get("/api/presets?hidden=true").json())
 
     # Only the primary account turns it on; the shared presets come along as copies.
     assert arham.put(url, json={"on": True}).status_code == 403
@@ -2757,7 +2758,7 @@ def test_an_admins_private_presets_are_seen_by_them_and_the_primary_account_only
     assert arham.get(whose).status_code == 403
     assert "kick-clips" in [p["name"] for p in boss.get(whose).json()]
     # His copies are his: a change to a shared preset doesn't reach him, nor his to it.
-    assert len(prajjwal.get("/api/presets").json()) == len(shared) + 1
+    assert len(prajjwal.get("/api/presets?hidden=true").json()) == len(shared) + 1
 
     # Back on the shared presets: his folder waits for when it is turned on again.
     assert boss.put(url, json={"on": False}).json()["private_presets"] is False
