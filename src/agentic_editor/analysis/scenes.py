@@ -29,6 +29,18 @@ def detect_cuts_between(video: Path, start: float, end: float) -> list[float]:
     return [round(start + float(t), 3) for t in re.findall(r"pts_time:([\d.]+)", seen.stderr)]
 
 
+def black_between(video: Path, start: float, end: float) -> list[float]:
+    """The middle of each moment the picture is black in one stretch: where one scene has
+    faded out and the next not yet in."""
+    from agentic_editor import ffmpeg
+
+    seen = ffmpeg.run(["-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(video),
+                       "-an", "-sn", "-vf", "scale=320:-2,blackdetect=d=0.05:pix_th=0.10",
+                       "-f", "null", "-"])  # fmt: skip
+    found = re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", seen.stderr)
+    return [round(start + (float(a) + float(b)) / 2, 3) for a, b in found]
+
+
 def is_grey(video: Path) -> bool:
     """Whether the picture is black and white. A repost's canvas is left out, or a colour
     picture on a large black one would count as grey."""

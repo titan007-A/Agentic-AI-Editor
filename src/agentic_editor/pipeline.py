@@ -1261,10 +1261,12 @@ def part_cuts(
             words = Transcript.model_validate(transcript).words
             quiet = audio_levels.pauses(ffmpeg.read_audio(wav, 16000), 16000)
         progress("analyze", "looking for scene changes near the cuts")
-        changes = []
+        changes, blacks = [], []
         for start, end in parts.windows(duration, length):
             changes += scenes.detect_cuts_between(source.path, start, end)
-        return [asdict(b) for b in parts.boundaries(duration, length, words, quiet, changes)]
+            blacks += scenes.black_between(source.path, start, end)
+        cuts = parts.boundaries(duration, length, words, quiet, changes, blacks)
+        return [asdict(b) for b in cuts]
 
     found = cached(work_dir / f"parts-v1-{length}.json", find)
     return [parts.Boundary(**b) for b in found]
