@@ -63,7 +63,7 @@ from agentic_editor.db import (
     User,
     make_sessionmaker,
 )
-from agentic_editor.presets import PostCaption, load_presets
+from agentic_editor.presets import PostCaption, Preset, load_presets, parts_tab, pickable
 from agentic_editor.router import ModelRouter
 from agentic_editor.settings import Settings, get_settings
 
@@ -93,6 +93,16 @@ huey = SqliteHuey("agentic-editor", filename=str(_queue_file), results=False)
 @lru_cache
 def sessions() -> sessionmaker:
     return make_sessionmaker(get_settings().database)
+
+
+def presets_of(job: Job, owner: User | None, settings: Settings) -> dict[str, Preset]:
+    """The presets a job is made with: its owner's, and for a job started on the Parts tab
+    the tab's own (Job.parts over the shipped one) in place of any of theirs of that name."""
+    available = load_presets(accounts.presets_dir(owner, settings.presets_dir))
+    if job.parts is not None:
+        tab = parts_tab(job.parts)
+        available[tab.name] = tab
+    return available
 
 
 class Tracker:
@@ -329,9 +339,8 @@ def run_job(job_id: str, Session: sessionmaker, settings: Settings, run=pipeline
             source, preset_names, notes = job.source, list(job.presets), job.notes
             trim = job.trim
             owner = db.get(User, job.owner_id) if job.owner_id else None
-            folder = accounts.presets_dir(owner, settings.presets_dir)
+            available = presets_of(job, owner, settings)
 
-        available = load_presets(folder)
         missing = [name for name in preset_names if name not in available]
         if missing:
             raise ValueError(f"unknown preset(s): {', '.join(missing)}")
@@ -730,8 +739,7 @@ def _write_caption(output_id: int, Session: sessionmaker, settings: Settings, ro
             output.caption_status = "writing"
             db.commit()
             owner = db.get(User, output.job.owner_id) if output.job.owner_id else None
-            available = load_presets(accounts.presets_dir(owner, settings.presets_dir))
-            preset = available.get(output.preset)
+            preset = presets_of(output.job, owner, settings).get(output.preset)
             wanted = preset.post_caption if preset else PostCaption()
             decisions = output.edl.get("decisions", [])
             path = Path(output.path)
@@ -988,7 +996,8 @@ def research_context(
         user = db.get(User, found.owner_id) if found.owner_id else None
         learned = taste(db, found)
         learned["strikes"] = [(e.song, e.artist) for e in strikes.listed(db)]
-    available = load_presets(accounts.presets_dir(user, settings.presets_dir))
+    # Not the ones that cut into parts: a researched reel is never edited with one.
+    available = pickable(load_presets(accounts.presets_dir(user, settings.presets_dir)))
     if account is None:
         return research.Context(presets=research.describe_presets(available), **learned)
     if stale(account.learned_at):

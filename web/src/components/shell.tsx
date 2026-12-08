@@ -72,7 +72,15 @@ export function Shell({ children }: { children: React.ReactNode }) {
       : []),
   ];
   const failed = useFailedPosts(me);
-  const links = [...LINKS, ...extra, ...(me?.role === "admin" ? ADMIN_LINKS : [])].map((link) =>
+  // Parts right after Jobs: it makes jobs too, without a preset.
+  const parts = me?.features?.includes("parts_tab") ? [{ href: "/parts/", label: "Parts" }] : [];
+  const links = [
+    LINKS[0],
+    ...parts,
+    ...LINKS.slice(1),
+    ...extra,
+    ...(me?.role === "admin" ? ADMIN_LINKS : []),
+  ].map((link) =>
     link.href === "/buffer/" && failed > 0
       ? { ...link, count: failed, countLabel: `${failed} failed post${failed === 1 ? "" : "s"}` }
       : link,

@@ -86,7 +86,7 @@ function Presets() {
 
   const load = useCallback(
     (select?: string) =>
-      api.presets(owner).then((list) => {
+      api.presetsToEdit(owner).then((list) => {
         setPresets(list);
         setLoaded(true);
         setLoadError(null);
@@ -440,6 +440,7 @@ function Presets() {
                 {presets.map((p) => (
                   <SelectItem key={p.name} value={p.name}>
                     {p.label}
+                    {p.parts?.enabled ? " (hidden: made on the Parts tab)" : ""}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -528,7 +529,9 @@ function Presets() {
           </Card>
         ))}
 
-        {!upscaleOnly && (
+        {/* Parts are made on the Parts tab; a preset that cuts into them is in no list to
+            pick from, so only an admin, who still sees it here, turns this on or changes it. */}
+        {!upscaleOnly && me?.role === "admin" && (
           <Card data-testid="parts">
             <CardHeader>
               <CardTitle>Parts: one long video as several</CardTitle>
@@ -546,6 +549,11 @@ function Presets() {
                   <p className="text-xs text-muted-foreground">
                     Each part ends at a pause near the length, after a sentence, and the whole
                     picture is shown. On a finished job, Regenerate makes just that part again.
+                  </p>
+                  <p className="text-xs text-muted-foreground" data-testid="parts-hidden">
+                    A preset that cuts into parts isn&apos;t in the lists a preset is picked from
+                    (new edits, autopilot, the researcher): parts are made on the Parts tab. Only
+                    admins see it here.
                   </p>
                 </>
               )}

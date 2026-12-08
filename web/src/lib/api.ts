@@ -162,6 +162,16 @@ export type NewStrike = {
   job_id?: string | null;
 };
 
+/** What the Parts tab lets a person choose; the rest is the server's parts preset's. */
+export type PartsChoices = {
+  shortest: number;
+  longest: number;
+  label: string;
+  last_label: string;
+  position: "top-left" | "bottom";
+  page_name: string;
+};
+
 export type Job = {
   id: string;
   source: string;
@@ -183,6 +193,9 @@ export type Job = {
   eta_seconds?: number | null;
   /** False when the person chose to keep the whole video, not cut to the preset's length. */
   trim?: boolean;
+  /** What was chosen on the Parts tab, for a job started there; null for one made with a
+   * preset. */
+  parts?: PartsChoices | null;
   /** Its song, once known, with its label and year; absent from older servers. */
   song?: SongNotice | null;
   /** Queued but waiting until then: YouTube asked the server to wait (it tries again by
@@ -1539,6 +1552,10 @@ export const api = {
     request<SiteLogin>("DELETE", `/system/${site}-login`),
   fonts: () => request<string[]>("GET", "/fonts"),
   presets: (owner?: string | null) => request<Preset[]>("GET", `/presets${whose(owner)}`),
+  /** For the preset editor: with the presets left out of every list to pick from (the ones
+   * that cut into parts), which the server gives only to an admin. */
+  presetsToEdit: (owner?: string | null) =>
+    request<Preset[]>("GET", `/presets${whose(owner)}${owner ? "&" : "?"}hidden=true`),
   savePreset: (preset: Preset, owner?: string | null) =>
     request<Preset>("PUT", `/presets/${preset.name}${whose(owner)}`, preset),
   deletePreset: (name: string, owner?: string | null) =>
@@ -1646,6 +1663,11 @@ export const api = {
     request<{ keep_days: number }>("PUT", "/system/storage", { keep_days: keepDays }),
   createJobs: (sources: string[], presets: string[], notes: string, trim = true) =>
     request<Job[]>("POST", "/jobs", { sources, presets, notes: notes || null, trim }),
+  /** The Parts tab: each video cut into consecutive parts, a job each. */
+  createParts: (sources: string[], choices: PartsChoices) =>
+    request<Job[]>("POST", "/parts", { sources, ...choices }),
+  /** One's own jobs that cut a video into parts, newest first. */
+  partsJobs: () => request<Job[]>("GET", "/parts"),
   retryJob: (id: string) => request<Job>("POST", `/jobs/${id}/retry`),
   regenerate: (id: string, preset: string, notes: string, part?: number | null) =>
     request<Job>("POST", `/jobs/${id}/regenerate`, {

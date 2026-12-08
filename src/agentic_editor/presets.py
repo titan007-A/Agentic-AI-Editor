@@ -698,3 +698,37 @@ def save_preset(preset: Preset, directory: Path) -> Path:
     data = preset.model_dump(mode="json", exclude_defaults=False)
     path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
     return path
+
+
+# The Parts tab makes its jobs with this shipped preset, the tab's choices laid over its
+# parts settings: the person there chooses no preset.
+PARTS_TAB = "story-parts-16x9"
+PARTS_TAB_LABEL = "Parts"
+# What the tab lets a person choose; the rest (font, size, colours) is the shipped preset's.
+PARTS_CHOICES = ("shortest", "longest", "label", "last_label", "position", "page_name")
+
+
+def parts_base() -> Path:
+    from agentic_editor.settings import ROOT
+
+    return ROOT / "presets" / f"{PARTS_TAB}.yaml"
+
+
+def parts_tab(choices: dict | None = None) -> Preset:
+    """The preset a job started on the Parts tab is made with (Job.parts holds its
+    `choices`), checked as any preset's parts are."""
+    base = load_preset(parts_base())
+    chosen = {k: v for k, v in (choices or {}).items() if k in PARTS_CHOICES}
+    spec = Parts.model_validate({**base.parts.model_dump(), **chosen, "enabled": True})
+    return base.model_copy(update={"label": PARTS_TAB_LABEL, "parts": spec})
+
+
+def hidden(preset: Preset) -> bool:
+    """Whether a preset is left out of the lists a person picks one from: one that cuts a
+    video into parts, which the Parts tab is for. It still loads and runs by its name, so
+    the jobs made with it and people's copies of it keep working."""
+    return preset.parts.enabled
+
+
+def pickable(presets: dict[str, Preset]) -> dict[str, Preset]:
+    return {name: preset for name, preset in presets.items() if not hidden(preset)}

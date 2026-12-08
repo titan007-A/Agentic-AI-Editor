@@ -31,7 +31,7 @@ export function JobList({ jobs, onChange }: { jobs: Job[]; onChange: () => void 
                 className={`flex flex-wrap gap-x-3 text-xs text-muted-foreground ${job.status === "failed" ? "pr-24" : ""}`}
               >
                 {job.owner && <span className="font-semibold text-foreground">{job.owner}</span>}
-                <span>{job.presets.join(", ")}</span>
+                <span>{job.parts ? "Parts" : job.presets.join(", ")}</span>
                 {job.trim === false && <span>whole video</span>}
                 <span>{new Date(job.created_at + "Z").toLocaleString()}</span>
               </div>

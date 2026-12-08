@@ -8,11 +8,12 @@ import { thumbnailUrl, videoUrl, type Output } from "@/lib/api";
 
 /** The video behind its thumbnail. Nothing of the video loads until it is played, and the
  * thumbnail only once it scrolls near the screen, so long lists stay light on a phone. */
-export function OutputVideo({ output }: { output: Output }) {
+export function OutputVideo({ output, shape = "9 / 16" }: { output: Output; shape?: string }) {
   const video = useRef<HTMLVideoElement>(null);
   const [started, setStarted] = useState(false);
-  // Most presets are 9:16; the thumbnail gives the real shape once it loads.
-  const [ratio, setRatio] = useState("9 / 16");
+  // Most presets are 9:16 (`shape` says another); the thumbnail gives the real shape once
+  // it loads.
+  const [ratio, setRatio] = useState(shape);
 
   function play() {
     setStarted(true);
