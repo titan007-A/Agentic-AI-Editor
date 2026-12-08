@@ -474,8 +474,13 @@ def confidence(
     `dead_air` is the long silences left inside the reel, in source time."""
     doubts = list(issues)
     start = edl.clips[0].start
+    # Only talking is kept (audio.source speech): quiet stretches are where a song was taken
+    # out, and a whole video with nobody talking has nothing for the language model to plan.
+    spoken_only = preset.audio.source == "speech"
+    if spoken_only:
+        dead_air = ()
     doubts += [f"{b - a:.0f}s without voice at {a - start:.0f}s" for a, b in dead_air]
-    if planner == "heuristic":
+    if planner == "heuristic" and not (spoken_only and not preset.trim):
         doubts.append("planned without the language model")
     doubts += edl.doubts
     if preset.trim and edl.duration < preset.min_duration - 0.5:

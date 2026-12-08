@@ -104,6 +104,10 @@ def _check_provider(model_path: Path, providers: list[str] | None) -> None:
     log.info("vocal separation running on %s", wanted)
 
 
+class NoVoice(SeparationFailed):
+    """The separation ran, but what it kept is not a voice from this source."""
+
+
 def is_instrument_free(source: np.ndarray, instrumental: np.ndarray, sample_rate: int) -> bool:
     """True when the model found essentially nothing but voice in the source.
 
@@ -161,11 +165,11 @@ def check_vocals(source: np.ndarray, vocals: np.ndarray, sample_rate: int) -> No
     src_peak = levels(source)[1]
     drop = src_peak - levels(vocals)[1]
     if src_peak > -50 and drop > MAX_VOLUME_DROP_DB:
-        raise SeparationFailed(f"isolated vocals are {drop:.1f} dB quieter than the source")
+        raise NoVoice(f"isolated vocals are {drop:.1f} dB quieter than the source")
     correlation = fingerprint_correlation(source, vocals, sample_rate)
     log.info("vocal fingerprint correlation %.3f", correlation)
     if correlation < MIN_FINGERPRINT_CORRELATION:
-        raise SeparationFailed(f"vocals don't match the source (correlation {correlation:.2f})")
+        raise NoVoice(f"vocals don't match the source (correlation {correlation:.2f})")
 
 
 def accept_stems(source_wav: Path, stems: Stems, dest: Path) -> VocalTrack:

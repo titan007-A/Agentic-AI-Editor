@@ -3,9 +3,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from agentic_editor import analyze, ffmpeg
+from agentic_editor import agent, analyze, ffmpeg
 from agentic_editor.analysis import beats, scenes, separation, watermarks
 from agentic_editor.analysis.beats import Beats
+from agentic_editor.edl import EDL
+from agentic_editor.presets import Preset
 from agentic_editor.transcript import Transcript, Word
 
 RATE = 22050
@@ -42,6 +44,11 @@ class Router:
         vocals.write_text(self.stems)
         rest.write_text("music")
         return separation.Stems(vocals, rest)
+
+
+def keep_stems(source, stems, dest):
+    dest.write_bytes(b"voice")
+    return separation.VocalTrack(dest, instrument_free=False)
 
 
 @pytest.fixture
@@ -100,3 +107,64 @@ def test_changing_the_whisper_model_transcribes_again(offline, tmp_path):
     elsewhere = Router(words, transcriber="mlx")
     analyze.analyze(Path("source.mp4"), tmp_path, elsewhere, "original")
     assert elsewhere.transcribed == 1
+
+
+class Judge:
+    """The planning model asked whether the words are talk or a song."""
+
+    def __init__(self, kind):
+        self.kind = kind
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def chat_json(self, messages, schema, **kw):
+        return {"kind": self.kind}
+
+
+@pytest.fixture
+def silence(monkeypatch):
+    monkeypatch.setattr(ffmpeg, "run", lambda args, **kw: Path(args[-1]).write_bytes(b"0"))
+
+
+def test_speech_keeps_the_voice_of_someone_talking(offline, silence, tmp_path, monkeypatch):
+    monkeypatch.setattr(separation, "accept_stems", keep_stems)
+    words = [Word(text=f"w{i}", start=i, end=i + 0.5) for i in range(10)]
+    router = Router(stems="voice", words=words)
+    router.planner = lambda: Judge("talking")
+    found = analyze.analyze(Path("source.mp4"), tmp_path, router, "speech")
+    assert found.audio_path.name == "vocals.wav" and len(found.transcript.words) == 10
+    assert router.transcribed == 1
+
+
+@pytest.mark.parametrize("kind", ["singing", "noise"])
+def test_speech_silences_a_song(offline, silence, tmp_path, monkeypatch, kind):
+    monkeypatch.setattr(separation, "accept_stems", keep_stems)
+    words = [Word(text=f"w{i}", start=i, end=i + 0.5) for i in range(10)]
+    router = Router(stems="voice", words=words)
+    router.planner = lambda: Judge(kind)
+    found = analyze.analyze(Path("source.mp4"), tmp_path, router, "speech")
+    assert found.audio_path.name == "silent.wav" and found.transcript.words == []
+
+
+def test_speech_is_silence_when_there_is_no_voice(offline, silence, tmp_path):
+    found = analyze.analyze(Path("source.mp4"), tmp_path, Router(stems="empty"), "speech")
+    assert found.audio_path.name == "silent.wav" and found.transcript.words == []
+
+
+def test_speech_does_not_doubt_the_quiet_where_a_song_was():
+    preset = Preset.model_validate(
+        {
+            "name": "p",
+            "label": "P",
+            "trim": False,
+            "audio": {"source": "speech"},
+            "min_duration": 5,
+            "max_duration": 90,
+        }
+    )
+    edl = EDL.model_validate({"clips": [{"start": 0, "end": 20}]})
+    assert agent.confidence(edl, [], "heuristic", preset, [(3.0, 12.0)]) == (1.0, [])

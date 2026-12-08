@@ -18,6 +18,7 @@ from agentic_editor.transcript import Word
 log = logging.getLogger(__name__)
 
 LOUDNESS_TOLERANCE = 1.0
+SILENT_LUFS = -60.0
 DURATION_TOLERANCE = 0.5
 CAPTION_TOLERANCE = 0.3
 _DIALOGUE = re.compile(r"^Dialogue: \d+,(\d+):(\d\d):(\d\d)\.(\d\d),(\d+):(\d\d):(\d\d)\.(\d\d),")
@@ -70,6 +71,8 @@ def check_format(info: ffmpeg.MediaInfo, preset: Preset, source_duration: float)
 def check_loudness(measured: Loudness, preset: Preset) -> list[Issue]:
     target = preset.audio.loudness_lufs
     level = measured.integrated
+    if preset.audio.source == "speech" and not level > SILENT_LUFS:
+        return []  # nobody talks in it: silence is what was asked for
     if abs(level - target) <= LOUDNESS_TOLERANCE:
         return []
     # Quieter than asked with the peaks already at the ceiling is the soundtrack stage

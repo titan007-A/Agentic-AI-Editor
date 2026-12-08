@@ -883,6 +883,8 @@ def describe_presets(presets: dict[str, Preset]) -> dict[str, str]:
         parts = [preset.label]
         if preset.audio.source == "vocals":
             parts.append("isolated vocals, the music removed")
+        if preset.audio.source == "speech":
+            parts.append("only the talking is heard, songs and music removed")
         texts = [" ".join(b.text.split()) for b in preset.text_blocks if b.text.strip()]
         if texts:
             parts.append("text on the reel: " + _short(" / ".join(texts), 200))

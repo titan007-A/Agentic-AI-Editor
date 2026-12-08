@@ -20,7 +20,7 @@ from agentic_editor.transcript import Transcript
 
 log = logging.getLogger(__name__)
 
-AudioSource = Literal["original", "vocals"]
+AudioSource = Literal["original", "vocals", "speech"]
 Progress = Callable[[str, str], None]
 ENERGY_HOP = 0.5
 SPARSE_WORDS = 20  # words a minute below which a full mix is worth hearing without the band
@@ -108,13 +108,22 @@ def analyze(
     if audio_source == "vocals":
         timeline_audio, instrument_free = isolate_vocals(original, work_dir, router, progress)
 
+    if audio_source == "speech":
+        timeline_audio = speech_only(original, work_dir, router, progress, language)
+
     def run_transcription():
         progress("transcribe", "transcribing")
         return router.transcribe(timeline_audio, language).model_dump()
 
-    transcript = Transcript.model_validate(
-        cached(transcript_file(work_dir, audio_source, router, language), run_transcription)
-    )
+    # The talking is the isolated voice, already transcribed; silence has no words (and
+    # whisper makes some up when asked).
+    heard_from = "vocals" if audio_source == "speech" else audio_source
+    if timeline_audio.name == SILENT:
+        transcript = Transcript()
+    else:
+        transcript = Transcript.model_validate(
+            cached(transcript_file(work_dir, heard_from, router, language), run_transcription)
+        )
     sparse = len(transcript.words) < SPARSE_WORDS * info.duration / 60
     if audio_source == "original" and sparse:
         # Whisper hears little of singing over a full band; the isolated vocals give the
@@ -182,6 +191,77 @@ def analyze(
     )
 
 
+# Fewer words than this is no one explaining anything, only what whisper makes of noise.
+SPEECH_MIN_WORDS = 4
+SILENT = "silent.wav"
+
+TALK_SCHEMA = {
+    "type": "object",
+    "properties": {"kind": {"type": "string", "enum": ["talking", "singing", "noise"]}},
+    "required": ["kind"],
+}
+TALK_PROMPT = """\
+A speech recogniser wrote down the voice in a short video. Decide if it is someone \
+EXPLAINING or TELLING something, or something else.
+
+- talking: clear sentences that make sense one after another, where a person explains, teaches, \
+narrates a story or has a conversation
+- singing: song or rap lyrics: poetic or rhyming lines, repeated phrases, "oh", "yeah", "baby", \
+love, night, rhythm, dancing, hype shouts
+- noise: broken words that don't make sense together
+
+Background songs are far more common in these videos than someone talking. Answer talking only \
+when the words clearly are a person explaining or telling something; a catchphrase said over and \
+over is not talking.
+
+Words:
+{words}"""
+
+
+def speech_only(
+    original: Path, work_dir: Path, router: ModelRouter, progress: Progress, language: str | None
+) -> Path:
+    """The video's sound with only the talking left: the isolated voice when someone speaks,
+    silence when what is left is a song or nothing."""
+    try:
+        voice, _ = isolate_vocals(original, work_dir, router, progress)
+    except separation.NoVoice as exc:
+        log.info("no voice in it, so no sound: %s", exc)
+        return silent_like(original, work_dir)
+
+    def heard():
+        progress("transcribe", "listening for someone talking")
+        return router.transcribe(voice, language).model_dump()
+
+    words = Transcript.model_validate(
+        cached(transcript_file(work_dir, "vocals", router, language), heard)
+    ).words
+    if len(words) < SPEECH_MIN_WORDS:
+        log.info("%d word(s) heard, so no sound", len(words))
+        return silent_like(original, work_dir)
+
+    def judge():
+        progress("analyze", "telling talking from singing")
+        said = " ".join(w.text.strip() for w in words)[:3000]
+        with router.planner() as llm:
+            ask = [{"role": "user", "content": TALK_PROMPT.format(words=said)}]
+            return llm.chat_json(ask, TALK_SCHEMA, temperature=0.0)["kind"]
+
+    kind = cached(work_dir / "talk.json", judge)
+    log.info("the voice in it is %s", kind)
+    return voice if kind == "talking" else silent_like(original, work_dir)
+
+
+def silent_like(original: Path, work_dir: Path) -> Path:
+    """Silence exactly as long as `original`."""
+    silent = work_dir / SILENT
+    if not silent.exists():
+        tmp = work_dir / "silent.tmp.wav"
+        ffmpeg.run(["-y", "-i", str(original), "-af", "volume=0", "-c:a", "pcm_s16le", str(tmp)])
+        tmp.replace(silent)
+    return silent
+
+
 def isolate_vocals(original: Path, work_dir: Path, router: ModelRouter, progress: Progress):
     vocals = work_dir / "vocals.wav"
     meta = work_dir / "vocals.json"
@@ -192,10 +272,11 @@ def isolate_vocals(original: Path, work_dir: Path, router: ModelRouter, progress
             # The same model and checks on the same audio reject its stems again; don't
             # spend minutes of GPU finding that out.
             if stored.get("failed") and stored.get("checks") == separation.CHECKS_VERSION:
-                raise separation.SeparationFailed(stored["failed"])
+                raise separation.NoVoice(stored["failed"])  # only the checks are stored
             if vocals.exists():
                 return vocals, stored["instrument_free"]
         # Separated with another model: redo it, and the transcripts that were made from it.
+        (work_dir / "talk.json").unlink(missing_ok=True)
         for made in work_dir.glob("transcript-vocals*.json"):
             made.unlink()
 

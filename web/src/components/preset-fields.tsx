@@ -364,9 +364,9 @@ export const SECTIONS: { title: string; fields: Field[] }[] = [
     fields: [
       {
         path: "audio.source",
-        label: "Soundtrack",
+        label: "Soundtrack (vocals: instruments removed; speech: only talking, no music)",
         kind: "select",
-        options: ["original", "vocals"],
+        options: ["original", "vocals", "speech"],
       },
       {
         path: "audio.language",
