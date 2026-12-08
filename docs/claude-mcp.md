@@ -110,7 +110,7 @@ signed in: the reel in the Animations tab, the video, its job.
 | `get_story_slide` | one picture of the post as it will be posted (JPEG, numbered from 1, the cover) |
 | `wait_for_story_post` | waits (up to 50 s a call) while a post or idea list waits its turn or is made |
 | `create_story_post` | a new story post (page, singer, the story in one line, language); about five minutes |
-| `suggest_story_ideas` | story ideas for up to five singers, from their news and Wikipedia articles |
+| `suggest_story_ideas` | story ideas from news and Wikipedia articles: for up to five singers you name, or for a page alone, whose own posts then say which singers (those it posts that do best, and others like them) |
 
 Ask, for example: "read my newest story post and tell me in Hindi what each slide says
 and whether anything is wrong". Claude translates the words itself and compares them with

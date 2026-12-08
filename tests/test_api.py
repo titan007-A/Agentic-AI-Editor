@@ -3176,6 +3176,41 @@ def test_story_posts_are_made_downloaded_and_deleted(env, monkeypatch):
     assert env.client.get("/api/posts").json()["posts"] == []
 
 
+def test_the_api_takes_a_page_alone_and_singers_as_before(env, monkeypatch):
+    made = []
+    monkeypatch.setattr(jobs, "make_story", made.append)
+    monkeypatch.setattr(features, "enabled", lambda *args: True)
+    client = env.client
+    first = client.get("/api/posts").json()
+    assert first["page"] is None and first["langs"]["vozsinautotune"] == "es"
+    assert first["langs"]["artistisenzaautotune"] == "it"
+    # The page alone: its language is its look's.
+    post = client.post("/api/posts/ideas", json={"page": "VozSinAutotune"}).json()
+    assert post["kind"] == "ideas" and made == [post["id"]]
+    assert post["asked"] == {"singers": [], "lang": "es", "page": "vozsinautotune"}
+    assert client.get("/api/posts").json()["page"] == "vozsinautotune"
+    # A language chosen by hand wins; a page without a look of its own is Italian.
+    chosen = client.post("/api/posts/ideas", json={"page": "vozsinautotune", "lang": "en"})
+    assert chosen.json()["asked"]["lang"] == "en"
+    assert client.post("/api/posts/ideas", json={"page": "newpage"}).json()["asked"]["lang"] == "it"
+    # Singers typed by hand: what was stored before.
+    typed = client.post("/api/posts/ideas", json={"singers": [" Mina ", ""], "lang": "it"}).json()
+    assert typed["asked"] == {"singers": ["Mina"], "lang": "it"}
+    assert client.post("/api/posts/ideas", json={"singers": ["Mina"]}).json()["asked"] == {
+        "singers": ["Mina"],
+        "lang": "it",
+    }
+    # Neither, too many singers, or a page's name that is a path: refused.
+    assert client.post("/api/posts/ideas", json={"singers": [" "]}).status_code == 422
+    assert client.post("/api/posts/ideas", json={}).status_code == 422
+    assert client.post("/api/posts/ideas", json={"singers": ["a"] * 6}).status_code == 422
+    assert client.post("/api/posts/ideas", json={"page": "../default"}).status_code == 422
+    # Making a post remembers its page too.
+    body = {"page": "clasicosantesdel2000", "singer": "Mina", "idea": "her first song"}
+    client.post("/api/posts", json=body)
+    assert client.get("/api/posts").json()["page"] == "clasicosantesdel2000"
+
+
 def test_story_posts_need_the_feature(env, monkeypatch):
     monkeypatch.setattr(features, "enabled", lambda *args: False)
     assert env.client.get("/api/posts").status_code == 403

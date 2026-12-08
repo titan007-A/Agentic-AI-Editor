@@ -12,8 +12,9 @@ import httpx2
 import pytest
 from mcp.client.client import Client
 from PIL import Image
+from sqlalchemy import select
 
-from agentic_editor import accounts, carousel, jobs, mcp_access, posts
+from agentic_editor import accounts, carousel, jobs, mcp_access, pagesingers, posts
 from agentic_editor.animate import mcp_tools
 from agentic_editor.db import Setting, StoryPost
 from tests import test_carousel
@@ -223,7 +224,7 @@ def test_claude_asks_for_story_ideas_and_a_failed_post_says_why(tab, monkeypatch
             assert "Spanish music" in tab.writer.asked[-1]
             assert "create_story_post" in found["next"]
             # Refused where the web page refuses.
-            assert "name at least one singer" in await refused(
+            assert "choose a page, or name at least one singer" in await refused(
                 c, "suggest_story_ideas", singers=[" "]
             )
             assert "not valid: page" in await refused(
@@ -243,6 +244,73 @@ def test_claude_asks_for_story_ideas_and_a_failed_post_says_why(tab, monkeypatch
             assert failed["next"].startswith("It failed: no Italian Wikipedia article")
 
     run(tab, scenario)
+
+
+def test_claude_asks_for_ideas_with_the_page_alone(tab, monkeypatch):
+    # The page's posts (as read) name Anna Oxa; Wikipedia's most like her is Mina.
+    class Pages(Wiki):
+        def article(self, name, lang, title=None):
+            found = super().article("Anna Oxa", lang, title)
+            return found if name == "Anna Oxa" else found | {"title": name, "qid": "Q2"}
+
+        def alike(self, title, lang, count=25):
+            return [{"title": "Mina", "qid": "Q2"}, {"title": "Oxanna", "qid": "Q3"}]
+
+        def musicians(self, qids):
+            return {q for q in qids if q == "Q2"}
+
+    read = []
+
+    def read_page(page, Session, owner_id):
+        read.append((page, owner_id))
+        caption = "Un'emozione da poco - Anna Oxa, Sanremo 1978"
+        return pagesingers.Read([pagesingers.Post(caption, likes=900, comments=4)], "as a test")
+
+    router = type("Router", (), {"planner": lambda self: nullcontext(tab.writer)})()
+    monkeypatch.setattr(pagesingers, "read_page", read_page)
+    monkeypatch.setattr(pagesingers, "names", lambda llm, page, lang, captions: ["Anna Oxa"])
+    monkeypatch.setattr(
+        jobs,
+        "make_story",
+        lambda post_id: jobs.run_story(
+            post_id, tab.sessions, tab.settings, router=router, web=Pages()
+        ),
+    )
+
+    async def scenario(web, transport):
+        async with claude(transport, await make_key(web)) as c:
+            listed = await call(c, "list_story_posts")
+            assert listed["page_languages"]["artistisenzaautotune"] == "it"
+            started = await call(c, "suggest_story_ideas", page="@ArtistiSenzaAutotune")
+            found = await call(c, "wait_for_story_post", post_id=started["id"], max_seconds=5)
+            assert (found["kind"], found["status"], found["language"]) == (
+                "ideas", "done", "Italian"
+            )  # fmt: skip
+            assert found["title"] == "Story ideas for @artistisenzaautotune, from its own posts"
+            assert found["page"] == "artistisenzaautotune" and found["singers"] == []
+            assert [(s["name"], s["kind"], s["used"]) for s in found["suggested_singers"]] == [
+                ("Anna Oxa", "covered", True),
+                ("Mina", "new", True),
+            ]
+            assert found["suggested_singers"][0]["why"] == (
+                "in 1 post of the page (908 likes and comments)"
+            )
+            assert found["how_the_singers_were_found"].startswith(
+                "Read 1 post of @artistisenzaautotune (as a test): 1 singer"
+            )
+            assert [i["singer"] for i in found["ideas"]] == ["Anna Oxa"]
+            assert "## Anna Oxa" in tab.writer.asked[-1] and "## Mina" in tab.writer.asked[-1]
+            assert read == [("artistisenzaautotune", found_owner(tab))]
+            # Neither a page nor a singer: refused as the web page refuses.
+            assert "choose a page" in await refused(c, "suggest_story_ideas")
+            assert "not valid" in await refused(c, "suggest_story_ideas", page="../default")
+
+    run(tab, scenario)
+
+
+def found_owner(site) -> str:
+    with site.sessions() as db:
+        return db.scalars(select(StoryPost.owner_id)).first()
 
 
 def test_posts_being_made_at_once_are_capped_and_wait_their_turn(tab, monkeypatch):
