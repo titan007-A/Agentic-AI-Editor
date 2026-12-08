@@ -317,7 +317,9 @@ class Watermarks(Strict):
 
 
 class Audio(Strict):
-    source: Literal["original", "vocals"] = "original"
+    # speech: only what someone says; a song, sung or not, is taken out, and a video
+    # with nobody talking comes out silent.
+    source: Literal["original", "vocals", "speech"] = "original"
     highpass_hz: int = Field(default=0, ge=0, le=2000)
     loudness_lufs: float = Field(default=-14.0, ge=-40, le=-5)
     # The limiter can't hold peaks above 0 dB or below -24 dB.
