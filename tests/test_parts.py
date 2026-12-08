@@ -84,6 +84,14 @@ def test_without_punctuation_the_cut_goes_in_a_pause_and_says_so():
     assert not blind.clean and "no pause" in blind.why
 
 
+def test_a_fade_through_black_in_the_break_is_where_the_part_ends():
+    words = talk(600)
+    ended(words, 300, pause=4.8)
+    at = next(w.end for w in words if w.text == "done.")
+    (cut,) = parts.boundaries(600, 300, words, scenes=[at + 1.1], blacks=[at + 2.1])
+    assert cut.time == at + 2.1 and "black" in cut.why
+
+
 def test_a_video_without_words_is_cut_at_a_scene_change():
     (cut,) = parts.boundaries(600, 300, [], scenes=[100, 291.0, 500])
     assert cut.time == 291.0
@@ -153,7 +161,9 @@ def test_the_preview_shows_the_overlay_a_render_lays_over_the_video(tmp_path):
     assert right > 1850 and bottom < 100  # only the top right corner changed
     layer, placed = part_render.overlay(named, 1, 6, settings, tmp_path / "layer.png")
     with Image.open(layer) as drawn:
-        assert drawn.size == (1920, 1080) and drawn.getbbox()[3] > 1000
+        assert drawn.size == (1920, 1080)
+        left, _, _, bottom = drawn.getbbox()
+        assert left < 60 and bottom < 100  # the label top left, the page's name top right
     assert [p.lines for p in placed] == [["My Page"], ["Part 1"]]
 
 

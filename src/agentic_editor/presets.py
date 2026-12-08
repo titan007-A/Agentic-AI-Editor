@@ -462,8 +462,10 @@ class Parts(Strict):
     color: Color = "#FFFFFF"
     outline: float = Field(default=2, ge=0, le=20)
     outline_color: Color = "#000000"
+    # Top left keeps clear of the subtitles a video carries at its bottom.
+    position: Literal["top-left", "bottom"] = "top-left"
     offset: int = Field(default=52, ge=0, le=4000, description="px from the bottom to the label")
-    margin: int = Field(default=28, ge=0, le=2000, description="px round the page name")
+    margin: int = Field(default=28, ge=0, le=2000, description="px round the corner texts")
 
 
 class Preset(Strict):

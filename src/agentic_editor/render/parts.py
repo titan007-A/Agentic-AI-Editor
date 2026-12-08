@@ -21,7 +21,7 @@ FADE = 0.03  # seconds: no click where the sound starts and stops
 
 def blocks(preset: Preset, number: int, total: int, channel: str = "") -> list[TextBlock]:
     """The text on a part's frames: the preset's own blocks, the page's name top right and
-    the part's label at the bottom."""
+    the part's label top left, or at the bottom (parts.position)."""
     spec, width = preset.parts, preset.size[0]
 
     def fill(words: str) -> str:
@@ -40,11 +40,12 @@ def blocks(preset: Preset, number: int, total: int, channel: str = "") -> list[T
         )  # fmt: skip
         found.append(top_right)
     if words := plan.label(spec, number, total).strip():
-        bottom = TextBlock(
-            text=words, size=spec.size, anchor="bottom", offset=spec.offset,
-            max_width=max(100, width - 80), **look,
-        )  # fmt: skip
-        found.append(bottom)
+        if spec.position == "bottom":
+            where = dict(anchor="bottom", offset=spec.offset, max_width=max(100, width - 80))
+        else:
+            where = dict(anchor="top", offset=spec.margin, align="left", inset=spec.margin,
+                         max_width=max(100, width // 2 - spec.margin))  # fmt: skip
+        found.append(TextBlock(text=words, size=spec.size, **where, **look))
     return [b for b in found if b.text.strip()]
 
 

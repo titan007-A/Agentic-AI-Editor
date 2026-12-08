@@ -35,6 +35,7 @@ class _Place:
     pause: float
     sentence: bool
     scene: bool
+    black: bool = False
 
 
 def count(duration: float, length: float) -> int:
@@ -65,6 +66,7 @@ def _places(
     words: list[Word],
     quiet: list[tuple[float, float]],
     scenes: list[float],
+    blacks: list[float],
 ) -> list[_Place]:
     """Every place between two words, with what makes it a good one to cut at."""
     start = Word(text=".", start=0.0, end=0.0)
@@ -74,6 +76,11 @@ def _places(
     for before, after in pairwise(ordered):
         left, right = before.end, max(before.end, after.start)
         sentence = ends_sentence(before)
+        # A fade through black in the break is the scene's end: cut in it, or the next part
+        # opens on the last of this scene fading away.
+        if dark := [b for b in blacks if left - 0.15 <= b <= right + 0.15]:
+            found.append(_Place(dark[0], max(right - left, PAUSE), sentence, True, True))
+            continue
         if right - left >= SILENT:
             # Nothing is said here: the scene changes in it, else the middle of it.
             inside = [s for s in scenes if left + 0.5 <= s <= right - 0.5]
@@ -105,7 +112,9 @@ def _why(place: _Place) -> str:
     parts = ["after a sentence" if place.sentence else "at a break in the talking"]
     if place.pause >= SENTENCE_PAUSE:
         parts.append(f"{place.pause:.1f}s pause")
-    if place.scene:
+    if place.black:
+        parts.append("fade through black")
+    elif place.scene:
         parts.append("scene change")
     return ", ".join(parts)
 
@@ -124,7 +133,9 @@ def _pick(places: list[_Place], target: float, length: float) -> Boundary | None
         if options:
             best = max(
                 options,
-                key=lambda p: 2 * min(p.pause, 1.5) + p.scene - 1.5 * abs(p.time - target) / near,
+                key=lambda p: (
+                    2 * min(p.pause, 1.5) + p.scene + p.black - 1.5 * abs(p.time - target) / near
+                ),
             )
             if i == len(tiers) - 1:
                 return Boundary(best.time, "between two words: no pause near", clean=False)
@@ -138,11 +149,12 @@ def boundaries(
     words: list[Word],
     quiet: list[tuple[float, float]] = (),
     scenes: list[float] = (),
+    blacks: list[float] = (),
 ) -> list[Boundary]:
     """The cuts between the parts, in order: one fewer than there are parts."""
     n = count(duration, length)
     words = sorted((w for w in words if w.start < duration), key=lambda w: w.start)
-    places = _places(duration, words, list(quiet), sorted(scenes))
+    places = _places(duration, words, list(quiet), sorted(scenes), sorted(blacks))
     cuts: list[Boundary] = []
     start = 0.0
     for k in range(1, n):
