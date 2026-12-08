@@ -210,6 +210,28 @@ def test_a_carousel_is_the_checked_sentences_and_its_caption_is_too(tmp_path):
     assert "none with the singer's face" in review
 
 
+def test_slides_come_in_the_article_s_order_and_no_more_than_a_carousel_holds():
+    told = [f"Nel {1970 + n} canta la canzone numero {n} al Festival." for n in range(12)]
+
+    class Backwards(Writer):
+        def chat_json(self, messages, schema, **kwargs):
+            got = super().chat_json(messages, schema, **kwargs)
+            if "slides" in got:
+                got["slides"] = [{"quote": q} for q in reversed(told)]
+            return got
+
+    class Long(Wiki):
+        def article(self, name, lang, title=None):
+            return super().article(name, lang, title) | {"text": " ".join(told)}
+
+        def confirm(self, singer, tokens, text):
+            raise AssertionError("the article in another language says them all")
+
+    made = carousel.make("Anna Oxa", "x", "it", lambda: nullcontext(Backwards()), Long(), None)
+    assert [s.text for s in made.kept] == told[: carousel.MOST_SLIDES - 1]
+    assert {s.why for s in made.slides if not s.kept} == {"more than a carousel holds"}
+
+
 def test_a_year_near_the_story_s_counts_and_one_far_from_it_doesn_t():
     assert carousel.of_year({"title": "Sanremo 1979", "page": "", "url": ""}, 1978)
     assert not carousel.of_year({"title": "Sanremo 2023", "page": "", "url": ""}, 1978)
@@ -268,3 +290,15 @@ def test_a_story_slide_s_words_stay_under_the_picture_of_the_face():
     assert pixels[60, 540].mean() > 150
     rows = [y for y in range(carousel.H) if pixels[y, :, :].mean() < 30]
     assert rows and min(rows) > 600
+
+
+def test_the_model_reads_the_part_of_a_long_article_the_story_is_in():
+    lead = "Mia Martini è stata una cantante italiana."
+    early = ["Nel 1971 pubblica Oltre la collina. " * 40] * 12  # her early years, at length
+    rumour = "Negli anni ottanta una diceria vuole che porti sfortuna, e nel 1989 torna a Sanremo."
+    late = "Muore nel 1995."
+    article = "\n".join([lead, *early, rumour, late])
+    assert article.index(rumour) > 10000
+    read = carousel.about(article, "la diceria che portasse sfortuna, Sanremo 1989", "Mia Martini")
+    assert read.startswith(lead) and rumour in read and len(read) <= 10000
+    assert carousel.about("short", "x", "y") == "short"
