@@ -223,11 +223,11 @@ def _serve(args: argparse.Namespace) -> int:
 
 
 def _mcp(args: argparse.Namespace) -> int:
-    """The Animations tab's MCP tools over stdio, for Claude Code on this machine, acting as
-    one account. The running server's worker does the work they queue."""
-    from agentic_editor import accounts, features
+    """The Animations and Posts tabs' MCP tools over stdio, for Claude Code on this machine,
+    acting as one account. The running server's worker does the work they queue."""
+    from agentic_editor import accounts
     from agentic_editor.api import create_app
-    from agentic_editor.mcp_access import FEATURE, Caller
+    from agentic_editor.mcp_access import Caller, has_a_tab
 
     settings = get_settings()
     app = create_app(settings, start_worker=False)
@@ -236,8 +236,8 @@ def _mcp(args: argparse.Namespace) -> int:
         if account is None:
             print(f"no account called {accounts.normal(args.user)}", file=sys.stderr)
             return 2
-        if not features.enabled(account, FEATURE, session):
-            print(f"the animation studio isn't on for {account.username}", file=sys.stderr)
+        if not has_a_tab(account, session):
+            print(f"no tab Claude can use is on for {account.username}", file=sys.stderr)
             return 2
         app.state.mcp_tools.local = Caller(account.id, None, args.posting)
     app.state.mcp_server.run("stdio")
@@ -401,7 +401,7 @@ def main(argv: list[str] | None = None) -> int:
     gateway.set_defaults(handler=_tiktok_gateway)
     commands.add_parser("serve", help="run the web app and job worker").set_defaults(handler=_serve)
     mcp = commands.add_parser(
-        "mcp", help="the Animations tab's tools for Claude over stdio (the server does the work)"
+        "mcp", help="the Animations and Posts tabs' tools for Claude over stdio (the server works)"
     )
     mcp.add_argument("--user", required=True, help="the account Claude acts as")
     mcp.add_argument(

@@ -212,7 +212,8 @@ file, so the same video is never downloaded, separated or transcribed twice.
 Claude (claude.ai's custom connectors, Claude Code) can work the Animations tab as your
 account through the MCP endpoint at `/mcp`: write a reel from an idea, read and change its
 script, change the voice or pictures, render it and give back the link; post only when
-allowed and asked. Keys and connections are made on the Animations tab (Connect Claude).
+allowed and asked. On the Posts tab it reads a story post and says what each slide means
+and whether it is right. Keys and connections are made on either tab (Connect Claude).
 Steps and the tools: [docs/claude-mcp.md](docs/claude-mcp.md).
 
 ### Post to Buffer

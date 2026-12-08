@@ -2,18 +2,15 @@
 
 import asyncio
 import hashlib
-import io
 import json
 import logging
 import math
 import os
 import re
 import secrets
-import shutil
 import signal
 import threading
 import time
-import zipfile
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
@@ -49,6 +46,7 @@ from agentic_editor import (
     limits,
     mcp_access,
     niche,
+    posts,
     research,
     songfacts,
     songlist,
@@ -87,7 +85,6 @@ from agentic_editor.db import (
     ResearchMessage,
     Setting,
     ShareLink,
-    StoryPost,
     StyleDraft,
 )
 from agentic_editor.db import BufferKey as BufferKeyRow
@@ -106,6 +103,7 @@ from agentic_editor.download import (
 from agentic_editor.ffmpeg import probe as ffmpeg_probe
 from agentic_editor.llm import LLMError
 from agentic_editor.pipeline import UPLOAD_PREFIX
+from agentic_editor.posts import StoryIdeasRequest, StoryRequest
 from agentic_editor.presets import Preset, load_presets, save_preset
 from agentic_editor.render import preview
 from agentic_editor.render.fonts import MissingGlyphs
@@ -351,24 +349,6 @@ class NicheRequest(BaseModel):
     max_followers: int | None = Field(default=None, ge=0, le=1_000_000_000)
     language: str = Field(default="", max_length=60)
     country: str = Field(default="", max_length=60)
-
-
-Lang = Literal["it", "es", "en", "fr", "pt"]
-
-
-class StoryRequest(BaseModel):
-    """A story carousel for one of the pages: who it is about and what happened."""
-
-    # Names a file in presets/carousels, so only what an Instagram name may hold.
-    page: str = Field(pattern=r"^[A-Za-z0-9_][A-Za-z0-9._]{0,39}$")
-    singer: str = Field(min_length=2, max_length=80)
-    idea: str = Field(min_length=5, max_length=300)
-    lang: Lang = "it"
-
-
-class StoryIdeasRequest(BaseModel):
-    singers: list[str] = Field(min_length=1, max_length=5)
-    lang: Lang = "it"
 
 
 class NicheScheduleRequest(NicheRequest):
@@ -2036,100 +2016,40 @@ def create_app(
         session.commit()
         return {"ok": True}
 
-    def story_user(account: Account, session: Session) -> None:
-        if not features.enabled(account, "story_posts", session):
-            raise HTTPException(403, "not on for this account yet")
-
-    def story_view(found: StoryPost) -> dict:
-        return {
-            "id": found.id, "kind": found.kind, "asked": found.asked, "status": found.status,
-            "message": found.message, "error": found.error, "result": found.result or {},
-            "created_at": found.created_at,
-        }  # fmt: skip
-
-    def find_story(post_id: str, session: Session, account: Account) -> StoryPost:
-        found = session.get(StoryPost, post_id)
-        if found is None or found.owner_id != account.id:
-            raise HTTPException(404, "no such post")
-        return found
-
-    def start_story(kind: str, asked: dict, account: Account, session: Session) -> dict:
-        found = StoryPost(owner_id=account.id, kind=kind, asked=asked)
-        session.add(found)
-        session.commit()
-        jobs.make_story(found.id)
-        return story_view(found)
+    story = posts.operations(settings=settings)
 
     @app.get("/api/posts")
     def list_posts(account: User, session: DB) -> dict:
-        story_user(account, session)
-        looks = settings.presets_dir / "carousels"
-        rows = session.scalars(
-            select(StoryPost)
-            .where(StoryPost.owner_id == account.id)
-            .order_by(StoryPost.created_at.desc())
-            .limit(40)
-        )
-        return {
-            "pages": sorted(p.stem for p in looks.glob("*.yaml") if p.stem != "default"),
-            "posts": [story_view(r) for r in rows],
-        }
+        return story.list_posts(account, session)
 
     @app.post("/api/posts")
     def make_post(body: StoryRequest, account: User, session: DB) -> dict:
-        story_user(account, session)
-        return start_story("post", body.model_dump(), account, session)
+        return story.make_post(body, account, session)
 
     @app.post("/api/posts/ideas")
     def make_ideas(body: StoryIdeasRequest, account: User, session: DB) -> dict:
-        story_user(account, session)
-        singers = [s.strip()[:80] for s in body.singers if s.strip()]
-        if not singers:
-            raise HTTPException(422, "name at least one singer")
-        return start_story("ideas", {"singers": singers, "lang": body.lang}, account, session)
+        return story.make_ideas(body, account, session)
 
     @app.get("/api/posts/{post_id}/slides/{number}")
     def post_slide(
         post_id: str, number: int, account: User, session: DB, download: bool = False
     ) -> FileResponse:
-        story_user(account, session)
-        found = find_story(post_id, session, account)
-        path = jobs.story_folder(settings, found.id) / f"{number:02d}.jpg"
-        if number < 0 or not path.is_file():
-            raise HTTPException(404, "no such slide")
+        path = story.slide(post_id, number, account, session)
         name = f"slide-{number + 1}.jpg" if download else None
         return FileResponse(path, media_type="image/jpeg", filename=name)
 
     @app.get("/api/posts/{post_id}/zip")
     def post_zip(post_id: str, account: User, session: DB) -> Response:
-        story_user(account, session)
-        found = find_story(post_id, session, account)
-        folder = jobs.story_folder(settings, found.id)
-        texts = (folder / "caption.txt", folder / "review.txt")
-        files = [*sorted(folder.glob("*.jpg")), *texts]
-        if not any(f.suffix == ".jpg" and f.is_file() for f in files):
-            raise HTTPException(404, "no slides to download")
-        packed = io.BytesIO()
-        with zipfile.ZipFile(packed, "w") as z:  # JPEGs don't compress further
-            for f in files:
-                if f.is_file():
-                    z.write(f, f.name)
+        found, packed = story.packed(post_id, account, session)
         return Response(
-            packed.getvalue(),
+            packed,
             media_type="application/zip",
-            headers={"Content-Disposition": f'attachment; filename="post-{found.id}.zip"'},
+            headers={"Content-Disposition": f'attachment; filename="post-{found}.zip"'},
         )
 
     @app.delete("/api/posts/{post_id}")
     def delete_post(post_id: str, account: User, session: DB) -> dict:
-        story_user(account, session)
-        found = find_story(post_id, session, account)
-        if found.status == "running":
-            raise HTTPException(409, "it is still being made")
-        shutil.rmtree(jobs.story_folder(settings, found.id), ignore_errors=True)
-        session.delete(found)
-        session.commit()
-        return {"ok": True}
+        return story.delete_post(post_id, account, session)
 
     def niche_user(account: Account, session: Session) -> None:
         if not features.enabled(account, "niche_finder", session):
@@ -3829,7 +3749,7 @@ def create_app(
     )
 
     # Claude, over MCP (animate/mcp_tools, mcp_access): the studio's own operations, but
-    # only ever the account's own reels, the primary account's too.
+    # only ever the account's own reels, the primary account's too; and the Posts tab's.
     async def post_reel(output_id, channel_id, caption, account, session, request) -> dict:
         body = IgPostRequest(channel_id=channel_id, caption=caption)
         return await post_to_instagram(output_id, body, account, session, request)
@@ -3851,6 +3771,7 @@ def create_app(
         base_of=reached_at,
         post_reel=post_reel,
     )
+    posts.add_tools(tools, story)  # the Posts tab's, on the same server
     app.state.mcp_server = tools.server
     mcp_access.install(
         app, User=User, DB=DB, make_session=make_session, base_of=reached_at,

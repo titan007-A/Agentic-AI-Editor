@@ -26,9 +26,11 @@ async function copy(text: string, what: string) {
 
 /**
  * Claude (claude.ai or Claude Code) working this tab over MCP, as this account: the address
- * to give it, keys for Claude Code, and every connection with its posting switch.
+ * to give it, keys for Claude Code, and every connection with its posting switch. The same
+ * address, keys and connections serve the Animations and the Posts tab; `tab` only says
+ * which one the card is shown on.
  */
-export function ClaudeConnectCard() {
+export function ClaudeConnectCard({ tab = "animations" }: { tab?: "animations" | "posts" }) {
   const [state, setState] = useState<McpConnections | null>(null);
   const [label, setLabel] = useState("Claude Code");
   const [posting, setPosting] = useState(false);
@@ -88,7 +90,9 @@ export function ClaudeConnectCard() {
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
         <p className="text-muted-foreground">
-          Claude can write, change and render your reels here, as you. It sees only your own reels.
+          {tab === "posts"
+            ? "Claude can read your story posts here and tell you, in your language, what each slide says and whether it is right; it can also start new posts, as you. It sees only your own posts. The same connection works for the Animations tab when that is on for you."
+            : "Claude can write, change and render your reels here, as you. It sees only your own reels."}
         </p>
         <div className="space-y-1">
           <Label htmlFor="mcp-url">Server address</Label>
@@ -123,7 +127,9 @@ export function ClaudeConnectCard() {
             <span>
               Let it post reels
               <span className="block text-xs text-muted-foreground">
-                To your Instagram pages and autopilot approvals, only when you ask. Off is safer.
+                {tab === "posts"
+                  ? "Animation reels only (story posts are never posted from here). Off is safer."
+                  : "To your Instagram pages and autopilot approvals, only when you ask. Off is safer."}
               </span>
             </span>
             <Switch

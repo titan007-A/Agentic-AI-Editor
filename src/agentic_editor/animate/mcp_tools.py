@@ -1,4 +1,5 @@
-"""The Animations tab as MCP tools, for Claude (Claude Code, claude.ai's connectors).
+"""The Animations tab as MCP tools, for Claude (Claude Code, claude.ai's connectors). The
+Posts tab's tools (posts.add_tools) are added to the same server.
 
 Each tool runs one of the studio's own operations (routes.operations, built with
 `own_only`: Claude sees and changes only the account's own reels, whoever it is), so it
@@ -63,7 +64,28 @@ render is "done", then give the person video_url. Links open on the site for som
 signed in.
 
 Post (post_to_instagram, approve_autopilot_reel) only when the person clearly asked to \
-post that reel; these work only if they allowed posting for this connection.\
+post that reel; these work only if they allowed posting for this connection.
+
+The Posts tab is here too: story carousels, picture posts (a cover and up to nine slides) \
+that tell one true story about a singer in the page's language (Italian, Spanish, ...). \
+Each slide is a sentence of a source that a second source confirms. The person often \
+cannot read that language, so your main work there is checking:
+1. list_story_posts, then get_story_post: the cover and every slide's exact words, the \
+source sentence each was taken from, the second source, what was left out and why, the \
+caption. get_story_slide shows a picture as it will be posted.
+2. Tell the person plainly, in the language they write to you in, what the cover, each \
+slide and the caption say, and whether each is right: does it say what its source \
+sentence says, is any fact, name or year wrong, any grammar or spelling mistake, does a \
+slide make no sense without a sentence that was left out, does the cover promise what \
+the slides tell. The post's own "machine_translation" was made by a small model and may \
+be wrong: translate the original yourself and say where the two differ. Say so clearly \
+when everything is right.
+3. A new post: create_story_post (about five minutes; repeat wait_for_story_post). No \
+story in mind: suggest_story_ideas, then create_story_post with the one chosen. A post's \
+words cannot be edited here: when something is wrong, say what, and make it again with a \
+clearer idea. Nothing here posts a carousel; the person downloads the pictures.
+
+A tab that is not on for the person's account refuses with a message saying so.\
 """
 
 READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -233,7 +255,7 @@ class Studio:
         self.local: Caller | None = None
         self.server = MCPServer(
             "agentic-editor-animations",
-            title="Agentic AI Editor: Animations",
+            title="Agentic AI Editor: Animations and Posts",
             instructions=INSTRUCTIONS,
             version="1",
         )

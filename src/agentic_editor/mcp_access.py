@@ -1,4 +1,5 @@
-"""Who Claude is when it uses the Animations tab over MCP (animate/mcp_tools.py).
+"""Who Claude is when it uses the Animations tab (animate/mcp_tools.py) or the Posts tab
+(posts.py) over MCP.
 
 Two ways in, each acting as one account and nothing more:
 
@@ -57,6 +58,10 @@ from agentic_editor.db import User as Account
 log = logging.getLogger(__name__)
 
 FEATURE = "animation_studio"
+# An account with any of these has something to connect to; each tab's tools still refuse
+# an account without that tab.
+FEATURES = (FEATURE, "story_posts")
+NOTHING_ON = "neither the Animations tab nor the Posts tab is on for this account yet"
 PREFIX = "aie_"  # every key and token starts so, to tell them apart in a config file
 SCOPE = "animations"
 PATH = "/mcp"
@@ -525,13 +530,17 @@ def _token(access: str, refresh: str) -> OAuthToken:
     )
 
 
+def has_a_tab(account, session: Session) -> bool:
+    return any(features.enabled(account, name, session) for name in FEATURES)
+
+
 def resource_metadata_url(base: str) -> str:
     return f"{base}/.well-known/oauth-protected-resource{PATH}"
 
 
 class Gate:
     """In front of the MCP endpoint: lets a request through only with a key or token of an
-    account that has the studio, and notes who it is (request.state.mcp_caller) for the
+    account that has one of the tabs, and notes who it is (request.state.mcp_caller) for the
     tools. Anything else gets 401 with the address of the sign-in details (RFC 9728), which
     is how claude.ai finds the way to connect."""
 
@@ -565,9 +574,7 @@ class Gate:
             return
         allowed = await asyncio.to_thread(self._studio_on, caller.account_id)
         if not allowed:
-            response = JSONResponse(
-                {"error": "the animation studio isn't on for this account"}, status_code=403
-            )
+            response = JSONResponse({"error": NOTHING_ON}, status_code=403)
             await response(scope, receive, send)
             return
         scope.setdefault("state", {})["mcp_caller"] = caller
@@ -580,7 +587,7 @@ class Gate:
     def _studio_on(self, account_id: str) -> bool:
         with self.make_session() as session:
             account = session.get(Account, account_id)
-            return account is not None and features.enabled(account, FEATURE, session)
+            return account is not None and has_a_tab(account, session)
 
     async def _refuse(self, request: Request, scope, receive, send, had_one: bool) -> None:
         where = resource_metadata_url(self.base_of(request))
@@ -614,8 +621,8 @@ class Answer(BaseModel):
 
 def install(app, *, User, DB, make_session: sessionmaker, base_of, endpoint: ASGIApp) -> None:
     """The MCP endpoint (behind the Gate), OAuth's endpoints and sign-in details, the
-    page's questions and the Animations tab's list of ways in. `base_of(request)` is the
-    site's address as the caller reached it."""
+    page's questions and the list of ways in (on the Animations and Posts tabs).
+    `base_of(request)` is the site's address as the caller reached it."""
     provider = app.state.mcp_provider = Provider(make_session)
     guard = app.state.mcp_guard = TokenGuard()
     gate = Gate(endpoint, make_session, base_of, guard)
@@ -643,8 +650,8 @@ def install(app, *, User, DB, make_session: sessionmaker, base_of, endpoint: ASG
     app.add_middleware(NoFraming)
 
     def studio_user(account, session: Session) -> None:
-        if not features.enabled(account, FEATURE, session):
-            raise HTTPException(403, "the animation studio isn't on for this account yet")
+        if not has_a_tab(account, session):
+            raise HTTPException(403, NOTHING_ON)
 
     async def server_details(request: Request) -> JSONResponse:
         # The issuer exactly as the address the app was given: "https://site", no "/".
@@ -671,7 +678,7 @@ def install(app, *, User, DB, make_session: sessionmaker, base_of, endpoint: ASG
                 "authorization_servers": [base],
                 "scopes_supported": [SCOPE],
                 "bearer_methods_supported": ["header"],
-                "resource_name": "Agentic AI Editor: Animations",
+                "resource_name": "Agentic AI Editor: Animations and Posts",
             },
             headers={"Cache-Control": "public, max-age=3600"},
         )
@@ -688,7 +695,7 @@ def install(app, *, User, DB, make_session: sessionmaker, base_of, endpoint: ASG
             # Claude's own addresses: claude.ai, or Claude Code on this computer.
             "known": host == "claude.ai" or host in LOOPBACK,
             "account": account.username,
-            "studio": features.enabled(account, FEATURE, session),
+            "studio": has_a_tab(account, session),
         }
 
     @app.post("/api/mcp/requests/{ask}")

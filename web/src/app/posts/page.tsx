@@ -1,9 +1,10 @@
 "use client";
 
-import { Copy, Download, Lightbulb, Trash2 } from "lucide-react";
+import { Bot, Copy, Download, Lightbulb, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { ClaudeConnectCard } from "@/components/claude-connect";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -151,6 +152,7 @@ export default function PostsPage() {
   const [lang, setLang] = useState("it");
   const [singers, setSingers] = useState("");
   const [sending, setSending] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const allowed = me?.features?.includes("story_posts");
 
   const load = useCallback(
@@ -327,6 +329,23 @@ export default function PostsPage() {
           ))}
         </CardContent>
       </Card>
+
+      <div className="space-y-3">
+        <Button
+          variant="outline"
+          aria-expanded={connecting}
+          onClick={() => setConnecting((now) => !now)}
+        >
+          <Bot /> Connect Claude
+        </Button>
+        {!connecting && (
+          <p className="text-sm text-muted-foreground">
+            Can&apos;t read the post&apos;s language? Claude can read a post and tell you what each
+            slide says and whether it is right.
+          </p>
+        )}
+        {connecting && <ClaudeConnectCard tab="posts" />}
+      </div>
 
       {posts
         .filter((p) => p.kind === "post")

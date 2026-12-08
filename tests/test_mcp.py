@@ -50,6 +50,9 @@ TOOLS = {
     "repaint_pictures", "undo_last_change", "retry_animation", "render_animation",
     "skip_autopilot_reel", "list_instagram_pages", "post_to_instagram",
     "approve_autopilot_reel",
+    # The Posts tab's (posts.add_tools, tests/test_posts_mcp.py).
+    "list_story_posts", "get_story_post", "get_story_slide", "wait_for_story_post",
+    "create_story_post", "suggest_story_ideas",
 }  # fmt: skip
 
 
