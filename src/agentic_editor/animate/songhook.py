@@ -287,12 +287,16 @@ def names(title: str, artist: str, upload: str = "", channel: str = "") -> tuple
 def search(query: str, count: int = RESULTS) -> list[Candidate]:
     from yt_dlp import YoutubeDL
 
-    from agentic_editor.download import signed_in
+    from agentic_editor.download import ask
 
     options = {"quiet": True, "no_warnings": True, "extract_flat": True, "skip_download": True}
     asked = f"ytsearch{count}:{query}"
-    with signed_in(options, asked) as asked_with, YoutubeDL(asked_with) as ydl:
-        info = ydl.extract_info(asked, download=False) or {}
+
+    def listed(given: dict) -> dict:
+        with YoutubeDL(given) as ydl:
+            return ydl.extract_info(asked, download=False) or {}
+
+    info = ask(options, asked, listed)
     out = []
     for e in info.get("entries") or []:
         if not e or not e.get("id"):

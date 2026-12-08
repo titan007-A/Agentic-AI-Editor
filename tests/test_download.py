@@ -252,7 +252,7 @@ def test_youtube_asking_to_sign_in_rests_youtube_and_says_why(tmp_path, youtube_
         download.fetch(url, tmp_path / "sources")
     with pytest.raises(download.YouTubeBusy), download.signed_in({}, "ytsearch5:a song"):
         pass
-    assert Blocked.calls == 1
+    assert Blocked.calls == len(download.GUEST_WAYS)  # each once, then none
     with download.signed_in({}, "https://www.instagram.com/reel/x/") as options:
         assert options["js_runtimes"]
 
@@ -263,7 +263,7 @@ def test_youtube_asking_to_sign_in_rests_youtube_and_says_why(tmp_path, youtube_
     with pytest.raises(download.YouTubeBusy, match="even signed in with the YouTube login") as e:
         download.fetch(url, tmp_path / "sources")
     assert e.value.until.timestamp() - before > download.YOUTUBE_RESTS[1] - 5
-    assert Blocked.calls == 2
+    assert Blocked.calls == 2 * len(download.GUEST_WAYS) + 1  # and the login
 
 
 def test_a_youtube_answer_ends_the_rests_in_a_row(youtube_login):
@@ -606,3 +606,67 @@ def test_the_po_token_plugin_is_installed_for_yt_dlp():
     import importlib.metadata
 
     assert importlib.metadata.version("bgutil-ytdlp-pot-provider") == "2.0.2"
+
+
+class OneWayOpen:
+    """YouTube turning away every way but the ones named in `open`."""
+
+    open: ClassVar[set] = set()
+    asked: ClassVar[list] = []
+
+    def __init__(self, options):
+        self.options = options
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def way(self):
+        if "cookiefile" in self.options:
+            return "login"
+        if self.options.get("extractor_args", {}).get("youtube", {}).get("player_client"):
+            return "embedded"
+        return "ipv4" if self.options.get("source_address") else "system"
+
+    def extract_info(self, url, download=False):
+        OneWayOpen.asked.append(self.way())
+        if self.way() not in OneWayOpen.open:
+            raise RuntimeError("Sign in to confirm you're not a bot")
+        return {"id": "x"}
+
+
+def _look(url=VIDEO):
+    return download.ask({}, url, lambda o: OneWayOpen(o).extract_info(url))
+
+
+def test_a_refused_way_gives_the_next_one_its_turn_and_the_login_goes_last(
+    youtube_login, monkeypatch
+):
+    monkeypatch.setattr(download, "YOUTUBE_GAP", 0)
+    download.save_login(download.YOUTUBE, YOUTUBE_COOKIES)
+    OneWayOpen.open, OneWayOpen.asked = {"system"}, []
+    assert _look() == {"id": "x"} and OneWayOpen.asked == ["ipv4", "system"]
+    assert download.youtube_rest() is None
+    # The way that worked is asked first next time; the login only when all guests fail.
+    OneWayOpen.open, OneWayOpen.asked = {"login"}, []
+    assert _look() == {"id": "x"}
+    assert OneWayOpen.asked == ["system", "ipv4", "embedded", "login"]
+    OneWayOpen.open, OneWayOpen.asked = set(), []
+    with pytest.raises(download.YouTubeBusy):
+        _look()
+    assert len(OneWayOpen.asked) == 4 and download.youtube_rest() is not None
+
+
+def test_an_error_about_the_video_itself_is_not_asked_another_way(youtube_login, monkeypatch):
+    monkeypatch.setattr(download, "YOUTUBE_GAP", 0)
+    asked = []
+
+    def gone(options):
+        asked.append(options)
+        raise RuntimeError("Video unavailable")
+
+    with pytest.raises(RuntimeError, match="unavailable"):
+        download.ask({}, VIDEO, gone)
+    assert len(asked) == 1 and download.youtube_rest() is None

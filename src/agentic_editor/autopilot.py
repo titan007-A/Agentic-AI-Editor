@@ -46,7 +46,7 @@ from agentic_editor.db import (
     PileFolder,
     User,
 )
-from agentic_editor.download import signed_in
+from agentic_editor.download import ask
 
 log = logging.getLogger(__name__)
 
@@ -167,8 +167,12 @@ def link_entries(url: str) -> list[Entry]:
             info = ydl.extract_info(tiktok.link(url), download=False)
     else:
         listed = channel_videos(url)
-        with signed_in(options, listed) as options, YoutubeDL(options) as ydl:
-            info = ydl.extract_info(listed, download=False)
+
+        def read(given: dict) -> dict:
+            with YoutubeDL(given) as ydl:
+                return ydl.extract_info(listed, download=False)
+
+        info = ask(options, listed, read)
     site = info.get("extractor_key") or "web"
     if info.get("_type") != "playlist":
         return [Entry(f"{site}-{info.get('id')}", info.get("title") or url, url)]

@@ -44,7 +44,8 @@ from typing import Literal, NamedTuple
 from pydantic import BaseModel, Field
 
 from agentic_editor import songlist, tiktok
-from agentic_editor.download import YouTubeBusy, signed_in
+from agentic_editor.download import YouTubeBusy
+from agentic_editor.download import ask as ask_youtube
 from agentic_editor.llm import LLMError, parse
 from agentic_editor.presets import Preset
 from agentic_editor.settings import get_settings
@@ -1227,8 +1228,12 @@ def _youtube_songs(query: str, count: int) -> list[dict]:
     options = {"quiet": True, "no_warnings": True, "extract_flat": "in_playlist"}
     options = {**options, "socket_timeout": 15, "logger": _Quiet()}
     asked = f"ytsearch{count}:{query}"
-    with signed_in(options, asked) as options, YoutubeDL(options) as ydl:
-        return ydl.extract_info(asked, download=False).get("entries") or []
+
+    def listed(given: dict) -> list:
+        with YoutubeDL(given) as ydl:
+            return ydl.extract_info(asked, download=False).get("entries") or []
+
+    return ask_youtube(options, asked, listed)
 
 
 def song_query(query: str) -> str:
@@ -1335,8 +1340,12 @@ def _info(url: str) -> dict:
             meta = ydl.extract_info(tiktok.link(url), download=False)
             folder = get_settings().cache_dir / "thumbs"
             return {**meta, "thumbnail": tiktok.keep_picture(ydl, meta, folder)}
-    with signed_in(options, url) as options, YoutubeDL(options) as ydl:
-        return ydl.extract_info(url, download=False)
+
+    def looked(given: dict) -> dict:
+        with YoutubeDL(given) as ydl:
+            return ydl.extract_info(url, download=False)
+
+    return ask_youtube(options, url, looked)
 
 
 def look_up(reels: list[Reel], info=_info, workers: int = LOOKUPS) -> None:
@@ -1478,8 +1487,12 @@ def _channel_shorts(url: str, count: int) -> list[dict]:
 
     options = {"quiet": True, "no_warnings": True, "extract_flat": "in_playlist"}
     options = {**options, "playlistend": count, "logger": _Quiet()}
-    with signed_in(options, url) as options, YoutubeDL(options) as ydl:
-        return ydl.extract_info(url, download=False).get("entries") or []
+
+    def listed(given: dict) -> list:
+        with YoutubeDL(given) as ydl:
+            return ydl.extract_info(url, download=False).get("entries") or []
+
+    return ask_youtube(options, url, listed)
 
 
 def from_sources(

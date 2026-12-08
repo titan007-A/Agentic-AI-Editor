@@ -9,7 +9,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -71,7 +71,8 @@ YOUTUBE_RESTS = (20 * 60, 40 * 60, 60 * 60)  # s without YouTube after the 1st, 
 BOT_CHECK = "confirm you’re not a bot"
 
 _youtube_lock = threading.Lock()
-_youtube = {"last": 0.0, "until": 0.0, "checks": 0}  # last start (monotonic), rest end (epoch)
+# last start (monotonic), rest end (epoch), the guest way that worked last
+_youtube = {"last": 0.0, "until": 0.0, "checks": 0, "way": None}
 
 
 class YouTubeBusy(RuntimeError):
@@ -91,9 +92,9 @@ def youtube_rest() -> datetime | None:
 
 
 def reset_youtube() -> None:
-    """Forget the turns and the rest (tests)."""
+    """Forget the turns, the rest and the way that worked last (tests)."""
     with _youtube_lock:
-        _youtube.update(last=0.0, until=0.0, checks=0)
+        _youtube.update(last=0.0, until=0.0, checks=0, way=None)
 
 
 def _busy(until: datetime) -> YouTubeBusy:
@@ -151,13 +152,70 @@ def _youtube_answered() -> None:
         _youtube["checks"] = 0
 
 
+# The ways to ask YouTube, tried in turn when it turns one away. It judges addresses and
+# players apart: on 2026-12-08 the Mac was told to prove it isn't a bot over IPv6 while the
+# same video came without a login over IPv4. The login goes out last and only when the
+# others are refused: used for everything, YouTube signed it out within hours.
+GUEST_WAYS = {
+    "ipv4": {"source_address": "0.0.0.0"},
+    "system": {},
+    "embedded": {"source_address": "0.0.0.0", "player_client": ["web_embedded"]},
+}
+LOGIN_WAY = "login"
+# Refusals another way may get past; any other error is about the video itself.
+NEEDS_SIGN_IN = re.compile(r"confirm you.re not a bot|confirm your age|Private video")
+
+
+class _Refused(Exception):
+    """This way was turned away and there is another to try."""
+
+
+def _ways() -> list[str]:
+    """The ways worth trying now, the one that worked last first (never the login)."""
+    path = login_path(YOUTUBE, get_settings())
+    ways = sorted(GUEST_WAYS, key=lambda way: way != _youtube["way"])
+    if path.is_file() and _signed_out_at(path) is None:
+        ways.append(LOGIN_WAY)
+    return ways
+
+
+def ask[T](options: dict, url: str, work: Callable[[dict], T]) -> T:
+    """`work` done with yt-dlp's options for `url` (signed_in); for YouTube, one way after
+    another (_ways) until one isn't turned away."""
+    if not is_youtube(url):
+        with signed_in(options, url) as given:
+            return work(given)
+    ways = _ways()
+    for number, way in enumerate(ways, 1):
+        try:
+            with signed_in(options, url, way, last=number == len(ways)) as given:
+                result = work(given)
+        except _Refused as exc:
+            log.info("YouTube turned away the %s way: %s", way, exc)
+            continue
+        if way != LOGIN_WAY:
+            _youtube["way"] = way
+        return result
+    raise AssertionError("the last way raises its own error")
+
+
+def _by_way(options: dict, way: str) -> dict:
+    wanted = dict(GUEST_WAYS.get(way, {}))
+    if players := wanted.pop("player_client", None):
+        args = {site: dict(given) for site, given in (options.get("extractor_args") or {}).items()}
+        args.setdefault("youtube", {})["player_client"] = players
+        wanted["extractor_args"] = args
+    return {**options, **wanted}
+
+
 @contextmanager
-def signed_in(options: dict, url: str) -> Iterator[dict]:
+def signed_in(options: dict, url: str, way: str = LOGIN_WAY, last: bool = True) -> Iterator[dict]:
     """yt-dlp's `options` for a call about `url`: the JavaScript runtimes (JS_RUNTIMES), and
     for YouTube (a video, page or search) the YouTube login, when there is one YouTube hasn't
     signed out, as a copy whose changes come back to it (see _signed_copy). YouTube calls
     take turns (_youtube_turn); one YouTube answers with its bot check raises YouTubeBusy
-    and rests YouTube."""
+    and rests YouTube. A guest `way` (GUEST_WAYS) goes without the login; unless it is the
+    `last` to try, being turned away raises _Refused and YouTube isn't rested yet."""
     options = {"js_runtimes": {name: {} for name in JS_RUNTIMES}, **options}
     if not is_youtube(url):
         yield options
@@ -167,8 +225,11 @@ def signed_in(options: dict, url: str) -> Iterator[dict]:
     if server := settings.pot_provider_url.strip():
         options = _with_tokens(options, server)
     path = login_path(YOUTUBE, settings)
+    options = _by_way(options, way)
     try:
-        if not path.is_file():
+        if way != LOGIN_WAY:
+            yield options
+        elif not path.is_file():
             if settings.cookies_file is not None:
                 log.warning("the cookies file %s isn't there; YouTube may ask to sign in", path)
             yield options
@@ -178,6 +239,8 @@ def signed_in(options: dict, url: str) -> Iterator[dict]:
             with _signed_copy(options, path) as signed:
                 yield signed
     except Exception as exc:
+        if not last and NEEDS_SIGN_IN.search(str(exc)):
+            raise _Refused(str(exc)[:200]) from exc
         if BOT_CHECK in str(exc).replace("'", "’"):
             raise _busy(_bot_check()) from exc
         raise
@@ -525,8 +588,12 @@ def _extract(url: str, options: dict, download: bool, signed: bool = False) -> t
     cookies = login_path(INSTAGRAM) if _instagram(url) else None
     if not signed:
         try:
-            with signed_in(options, url) as asked, YoutubeDL(asked) as ydl:
-                return ydl.extract_info(url, download=download), False
+
+            def extract(given: dict) -> dict:
+                with YoutubeDL(given) as ydl:
+                    return ydl.extract_info(url, download=download)
+
+            return ask(options, url, extract), False
         except Exception as exc:
             if cookies is None or not LOGIN_WALL.search(str(exc)):
                 raise
