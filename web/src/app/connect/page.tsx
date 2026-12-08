@@ -18,8 +18,8 @@ export default function ConnectPage() {
 }
 
 /**
- * An app (claude.ai's connector, Claude Code) asks to use the Animations tab as the signed-in
- * account: who asks, where the browser goes back to, and whether it may post. Reached from
+ * An app (claude.ai's connector, Claude Code) asks to use the Animations and Posts tabs as the
+ * signed-in account: who asks, where the browser goes back to, and whether it may post. Reached from
  * the app's /authorize; a person who isn't signed in logs in first and comes back here.
  */
 function Connect() {
@@ -59,7 +59,7 @@ function Connect() {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <Bot className="size-5" /> Connect to your Animations tab
+            <Bot className="size-5" /> Connect to your Animations and Posts tabs
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4 text-sm">
@@ -68,9 +68,10 @@ function Connect() {
           {found && (
             <>
               <p>
-                <strong>{found.app}</strong> wants to use the Animations tab as{" "}
-                <strong>{found.account}</strong>: list your reels, write new ones, change and render
-                them. It sees only your own reels.
+                <strong>{found.app}</strong> wants to use the Animations and Posts tabs as{" "}
+                <strong>{found.account}</strong>, whichever are on for you: list your reels, write
+                new ones, change and render them; read your story posts and make new ones. It sees
+                only your own.
               </p>
               <p className="text-muted-foreground">
                 After you answer, you go back to <strong>{found.goes_to}</strong>. Only allow it if
@@ -110,8 +111,8 @@ function Connect() {
               ) : (
                 <>
                   <p className="text-destructive">
-                    The Animations tab isn&apos;t on for this account, so there is nothing to
-                    connect to.
+                    Neither the Animations tab nor the Posts tab is on for this account, so there is
+                    nothing to connect to.
                   </p>
                   <Button variant="outline" onClick={() => answer(false)} disabled={busy}>
                     Go back
