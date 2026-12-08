@@ -84,6 +84,7 @@ NEAR_YEAR = 2  # a picture "of the story's time" says a year within this of it
 # A sentence longer than this is too long for a carousel; up to it, a long one goes on
 # over the next slides (pieces()).
 MOST_WORDS = 70
+MOST_SLIDES = 10  # a carousel's slides, the cover among them: people stop swiping
 SKIP_SITES = (
     "instagram.",
     "tiktok.",
@@ -850,9 +851,10 @@ STORY = (
     "You make a story carousel for an Instagram page: picture slides that tell one true "
     "story about {singer}: {idea}. Write in {language}.\nFrom the SOURCE below give: cover "
     "(a headline under 14 words that the source makes true, in {language}), highlight (1-3 "
-    "words of the cover to colour), year (the year the story happens), slides (6 to 8 "
-    "sentences of the source that, read in order, tell the story; each 'quote' copied word "
-    "for word from the source, one whole sentence), and photo_queries (3 short image "
+    "words of the cover to colour), year (the year the story happens), slides (5 to 7 "
+    "sentences of the source that, read in order, tell this story and what the cover "
+    "promises, not the singer's whole life; prefer sentences under 30 words; each 'quote' "
+    "copied word for word from the source, one whole sentence), and photo_queries (3 short image "
     "searches for pictures of {singer} at the time of this story: name, year, event).\n\n"
     "SOURCE:\n{source}"
 )
@@ -861,6 +863,26 @@ GLOSS = (
     "names and common terms), exactly, adding nothing and leaving nothing out. Give one line "
     "for each, in order.\n\n{lines}"
 )
+
+
+def about(source: str, idea: str, singer: str, most: int = 10000) -> str:
+    """The part of an article a story is in, for the model to read: its opening paragraph
+    and the paragraphs with most of the idea's words and years, in the article's order, up
+    to `most` letters. A long article tells the 1980s far below its first 10,000 letters:
+    asked for the rumour that kept Mia Martini off the stage, the model was shown only her
+    early years and told her whole career."""
+    if len(source) <= most:
+        return source
+    paragraphs = [p for p in source.split("\n") if p.strip()]
+    wanted = {w for w in norm(idea).split() if len(w) > 3 or w.isdigit()}
+    wanted -= set(norm(singer).split())
+    scores = [len(wanted & set(norm(p).split())) for p in paragraphs]
+    chosen, size = {0}, len(paragraphs[0])
+    for i in sorted(range(1, len(paragraphs)), key=lambda i: (-scores[i], i)):
+        if scores[i] and size + len(paragraphs[i]) <= most:
+            chosen.add(i)
+            size += len(paragraphs[i])
+    return "\n".join(paragraphs[i] for i in sorted(chosen))[:most]
 
 
 def plan(llm, singer: str, idea: str, lang: str, source: str) -> dict:
@@ -883,7 +905,10 @@ def plan(llm, singer: str, idea: str, lang: str, source: str) -> dict:
         "required": ["cover", "highlight", "year", "slides", "photo_queries"],
     }
     prompt = STORY.format(
-        singer=singer, idea=idea, language=LANGS.get(lang, lang), source=source[:10000]
+        singer=singer,
+        idea=idea,
+        language=LANGS.get(lang, lang),
+        source=about(source, idea, singer),
     )
     return llm.chat_json([{"role": "user", "content": prompt}], schema, temperature=0.3)
 
@@ -943,11 +968,21 @@ def make(
             slide = Slide(slide_text(sentence), sentence)
             if all(norm(slide.text) != norm(s.text) for s in out.slides):
                 out.slides.append(slide)
+    # In the article's order (the story's), whatever order the model gave them in.
+    place_of = lambda s: first["text"].find(s.quote)  # noqa: E731
+    out.slides.sort(key=lambda s: (place_of(s) < 0, place_of(s)))
     # Outside the model: searching for second sources takes minutes, and an open model
     # holds the GPU that videos wait for.
     progress("checking every slide against a second source")
+    room = MOST_SLIDES - 1  # the cover is one
     for slide in out.slides:
+        takes = len(pieces(slide.text, Look.words))
+        if takes > room:  # not searched for: it wouldn't be shown
+            slide.why = "more than a carousel holds"
+            continue
         check(slide, first["text"], second, singer, web.confirm)
+        if slide.kept:
+            room -= takes
     missing = sorted(
         n for n in names_numbers(out.cover) if n not in norm(first["text"]) or n not in norm(second)
     )
