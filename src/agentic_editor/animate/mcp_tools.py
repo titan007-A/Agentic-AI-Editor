@@ -81,7 +81,8 @@ the slides tell. The post's own "machine_translation" was made by a small model 
 be wrong: translate the original yourself and say where the two differ. Say so clearly \
 when everything is right.
 3. A new post: create_story_post (about five minutes; repeat wait_for_story_post). No \
-story in mind: suggest_story_ideas, then create_story_post with the one chosen. A post's \
+story in mind: suggest_story_ideas (with the page alone, the editor works out the singers \
+from the page's own posts), then create_story_post with the one chosen. A post's \
 words cannot be edited here: when something is wrong, say what, and make it again with a \
 clearer idea. Nothing here posts a carousel; the person downloads the pictures.
 

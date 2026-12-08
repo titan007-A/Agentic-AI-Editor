@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, Copy, Download, Lightbulb, Trash2 } from "lucide-react";
+import { Bot, Copy, Download, Lightbulb, Sparkles, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useMe } from "@/hooks/use-me";
-import { api, errorText, type StoryIdea, type StoryPost } from "@/lib/api";
+import { api, errorText, type StoryIdea, type StoryPost, type StorySinger } from "@/lib/api";
 
 const LANGS = [
   ["it", "Italian"],
@@ -142,6 +142,51 @@ function PostCard({ post, remove }: { post: StoryPost; remove: () => void }) {
   );
 }
 
+/** The singers a page suggested: who, why, and (a tap) their name into the singers box. */
+function Suggested({
+  singers,
+  note,
+  add,
+}: {
+  singers: StorySinger[];
+  note?: string;
+  add: (name: string) => void;
+}) {
+  return (
+    <div className="space-y-2 rounded-md border border-dashed p-3 text-sm">
+      {note && <p className="break-words text-muted-foreground">{note}</p>}
+      {singers.length > 0 && (
+        <ul className="space-y-2">
+          {singers.map((s) => (
+            <li key={s.name} className="flex items-start justify-between gap-2">
+              <div className="min-w-0 break-words">
+                <p className="font-medium">
+                  {s.name}{" "}
+                  <span className="rounded-sm border px-1.5 py-0.5 text-xs font-normal whitespace-nowrap">
+                    {s.kind === "covered" ? "on your page" : "new for it"}
+                  </span>
+                </p>
+                <p className="text-muted-foreground">
+                  {s.why}
+                  {!s.used && " (no ideas asked this time)"}
+                </p>
+              </div>
+              <Button
+                variant="ghost"
+                className="h-11 shrink-0"
+                onClick={() => add(s.name)}
+                title={`Ask stories about ${s.name}`}
+              >
+                Add
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export default function PostsPage() {
   const me = useMe();
   const [pages, setPages] = useState<string[]>([]);
@@ -151,6 +196,7 @@ export default function PostsPage() {
   const [idea, setIdea] = useState("");
   const [lang, setLang] = useState("it");
   const [singers, setSingers] = useState("");
+  const [langs, setLangs] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const allowed = me?.features?.includes("story_posts");
@@ -160,10 +206,21 @@ export default function PostsPage() {
       api.posts().then((got) => {
         setPages(got.pages);
         setPosts(got.posts);
-        setPage((now) => now || got.pages[0] || "");
+        setLangs(got.langs ?? {});
+        // The first time: the page worked on last, in its own language.
+        setPage((now) => {
+          if (now) return now;
+          const first = got.page || got.pages[0] || "";
+          if (got.langs?.[first]) setLang(got.langs[first]);
+          return first;
+        });
       }),
     [],
   );
+  const choosePage = (name: string) => {
+    setPage(name);
+    if (langs[name]) setLang(langs[name]);
+  };
   useEffect(() => {
     if (allowed) load().catch((err) => toast.error(errorText(err)));
   }, [allowed, load]);
@@ -222,7 +279,7 @@ export default function PostsPage() {
                   id="page"
                   className={FIELD}
                   value={page}
-                  onChange={(e) => setPage(e.target.value)}
+                  onChange={(e) => choosePage(e.target.value)}
                 >
                   {pages.map((p) => (
                     <option key={p} value={p}>
@@ -285,36 +342,93 @@ export default function PostsPage() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            The page&apos;s own posts say which singers do well on it; stories are proposed for them
+            and for singers like them it hasn&apos;t posted yet.
+          </p>
           <div className="space-y-1">
-            <Label htmlFor="singers">Singers (up to 5, separated by commas)</Label>
-            <Input
-              id="singers"
-              value={singers}
-              onChange={(e) => setSingers(e.target.value)}
-              placeholder="Anna Oxa, Mina"
-            />
+            <Label htmlFor="ideas-page">Page</Label>
+            <select
+              id="ideas-page"
+              className={FIELD}
+              value={page}
+              onChange={(e) => choosePage(e.target.value)}
+            >
+              {pages.map((p) => (
+                <option key={p} value={p}>
+                  @{p}
+                </option>
+              ))}
+            </select>
           </div>
           <Button
-            variant="outline"
-            disabled={sending || !singers.trim()}
+            className="w-full sm:w-auto"
+            disabled={sending || !page || (ideas ? busy(ideas) : false)}
             onClick={() =>
               send(
-                () =>
-                  api.makeStoryIdeas({
-                    singers: singers
-                      .split(",")
-                      .map((s) => s.trim())
-                      .filter(Boolean)
-                      .slice(0, 5),
-                    lang,
-                  }),
-                "Reading their news",
+                () => api.makeStoryIdeas({ page, lang }),
+                "Reading your page: this takes a few minutes",
               )
             }
           >
-            Suggest stories
+            <Sparkles /> Suggest from my page
           </Button>
+          <details className="rounded-md border p-3 text-sm" open={Boolean(singers.trim())}>
+            <summary className="cursor-pointer py-1 font-medium">
+              Or name the singers yourself
+            </summary>
+            <div className="mt-2 space-y-3">
+              <div className="space-y-1">
+                <Label htmlFor="singers">Singers (up to 5, separated by commas)</Label>
+                <Input
+                  id="singers"
+                  value={singers}
+                  onChange={(e) => setSingers(e.target.value)}
+                  placeholder="Anna Oxa, Mina"
+                />
+              </div>
+              <Button
+                variant="outline"
+                disabled={sending || !singers.trim()}
+                onClick={() =>
+                  send(
+                    () =>
+                      api.makeStoryIdeas({
+                        singers: singers
+                          .split(",")
+                          .map((s) => s.trim())
+                          .filter(Boolean)
+                          .slice(0, 5),
+                        page: page || undefined,
+                        lang,
+                      }),
+                    "Reading their news",
+                  )
+                }
+              >
+                Suggest stories
+              </Button>
+            </div>
+          </details>
           {ideas && <Waiting post={ideas} />}
+          {ideas && (ideas.result.singers || ideas.result.note) && (
+            <Suggested
+              singers={ideas.result.singers ?? []}
+              note={ideas.result.note}
+              add={(name) =>
+                setSingers((now) => {
+                  const listed = now
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                  return listed.includes(name) ? now : [...listed, name].slice(-5).join(", ");
+                })
+              }
+            />
+          )}
+          {ideas?.status === "done" && (ideas.result.ideas ?? []).length === 0 && (
+            <p className="text-sm text-muted-foreground">No story ideas came of it this time.</p>
+          )}
           {(ideas?.result.ideas ?? []).map((found, n) => (
             <div key={n} className="space-y-1 rounded-md border p-3 text-sm break-words">
               <p className="font-medium">

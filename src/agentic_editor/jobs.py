@@ -26,6 +26,7 @@ from agentic_editor import (
     fun,
     names,
     niche,
+    pagesingers,
     parts,
     pipeline,
     research,
@@ -1893,10 +1894,18 @@ def story_folder(settings: Settings, post_id: str) -> Path:
 
 
 def run_story(
-    post_id: str, Session: sessionmaker, settings: Settings, router=None, web=None, faces=None
+    post_id: str,
+    Session: sessionmaker,
+    settings: Settings,
+    router=None,
+    web=None,
+    faces=None,
+    read=None,
 ) -> None:
-    """Make a story carousel, or its page's story ideas (carousel.py). It takes the GPU
-    behind video jobs, and never stays "running": whatever happens is stored."""
+    """Make a story carousel, or its page's story ideas (carousel.py). Ideas asked for a
+    page without singers are for the singers the page itself suggests (pagesingers.py;
+    `read()` gives the page's posts). It takes the GPU behind video jobs, and never stays
+    "running": whatever happens is stored."""
 
     def say(message: str) -> None:
         with Session() as db:
@@ -1910,13 +1919,33 @@ def run_story(
             found = db.get(StoryPost, post_id)
             found.status = "running"
             db.commit()
-            kind, asked = found.kind, dict(found.asked)
+            kind, asked, owner = found.kind, dict(found.asked), found.owner_id
         router = router or ModelRouter(settings, get_backends(), lambda *args: None)
         web = web or carousel.Web(serper_key=settings.serper_api_key)
         with slots.behind():
             if kind == "ideas":
-                ideas = carousel.ideas(asked["singers"], asked["lang"], router.planner, web, say)
-                result = {"ideas": ideas}
+                page, lang = asked.get("page", ""), asked["lang"]
+                # Stories already made for the page aren't proposed again.
+                made = pagesingers.stories_of(page, Session) if page else []
+                singers, result = asked.get("singers") or [], {}
+                if not singers:
+                    reader = read or (lambda: pagesingers.read_page(page, Session, owner))
+                    suggested = pagesingers.suggest(
+                        page, lang, router.planner, web, reader, made, say
+                    )
+                    chosen = pagesingers.pick(suggested.singers)
+                    singers = [s.name for s in chosen]
+                    result = {
+                        "singers": suggested.rows(chosen),
+                        "note": suggested.message,
+                        "posts_read": suggested.posts_read,
+                    }
+                ideas = (
+                    carousel.ideas(singers, lang, router.planner, web, say, made or None)
+                    if singers
+                    else []
+                )
+                result["ideas"] = pagesingers.fresh(ideas, made)
             else:
                 if faces is None:
                     try:

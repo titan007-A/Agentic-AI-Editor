@@ -605,6 +605,19 @@ export type StorySlide = {
   meaning: string;
 };
 export type StoryIdea = { singer: string; kind: string; idea: string; hook: string; why: string };
+/** A singer a page's own posts suggest for its stories (pagesingers.py). */
+export type StorySinger = {
+  name: string;
+  /** "covered": the page already posted them; "new": alike, not posted yet. */
+  kind: "covered" | "new";
+  why: string;
+  article: string;
+  posts: number;
+  reactions: number | null;
+  stories: number;
+  /** Ideas were asked for this one. */
+  used: boolean;
+};
 export type StoryPost = {
   id: string;
   kind: "post" | "ideas";
@@ -622,6 +635,9 @@ export type StoryPost = {
     sources?: string[];
     photos?: { page: string; era?: boolean }[];
     ideas?: StoryIdea[];
+    /** Ideas asked for a page alone: the singers it suggested, and what was read. */
+    singers?: StorySinger[];
+    note?: string;
   };
   created_at: string;
 };
@@ -1502,10 +1518,19 @@ export const api = {
   skipAnimation: (id: string) => request<Animation>("POST", `/animations/${id}/skip`),
   nicheSearches: () => request<NicheSearch[]>("GET", "/niche"),
   nicheSearch: (id: string) => request<NicheSearch>("GET", `/niche/${id}`),
-  posts: () => request<{ pages: string[]; posts: StoryPost[] }>("GET", "/posts"),
+  posts: () =>
+    request<{
+      pages: string[];
+      /** The page this person last worked on. */
+      page: string | null;
+      /** Each page's language, when its look says it. */
+      langs: Record<string, string>;
+      posts: StoryPost[];
+    }>("GET", "/posts"),
   makePost: (body: { page: string; singer: string; idea: string; lang: string }) =>
     request<StoryPost>("POST", "/posts", body),
-  makeStoryIdeas: (body: { singers: string[]; lang: string }) =>
+  /** With a page and no singers, the page's own posts say whose stories to propose. */
+  makeStoryIdeas: (body: { singers?: string[]; page?: string; lang?: string }) =>
     request<StoryPost>("POST", "/posts/ideas", body),
   deletePost: (id: string) => request<{ ok: boolean }>("DELETE", `/posts/${id}`),
   startNiche: (body: { niche: string } & NicheFilters) =>

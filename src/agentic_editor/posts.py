@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from agentic_editor import carousel, features, jobs
 from agentic_editor.animate.mcp_tools import CHANGE, MAX_WORKING, READ, WAIT_MOST
-from agentic_editor.db import StoryPost
+from agentic_editor.db import Setting, StoryPost
 
 FEATURE = "story_posts"
 SHOWN = 40  # the newest posts and idea lists the tab (and Claude) lists
@@ -62,8 +62,12 @@ class StoryRequest(BaseModel):
 
 
 class StoryIdeasRequest(BaseModel):
-    singers: list[str] = Field(min_length=1, max_length=5)
-    lang: Lang = "it"
+    """Story ideas for singers someone names, or (a page and no singers) for the singers
+    the page itself suggests (pagesingers.py)."""
+
+    singers: list[str] = Field(default=[], max_length=5)
+    page: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_][A-Za-z0-9._]{0,39}$")
+    lang: Lang | None = None  # None: the page's own (its look's file), else Italian
 
 
 def operations(*, settings) -> SimpleNamespace:
@@ -105,24 +109,40 @@ def operations(*, settings) -> SimpleNamespace:
             .order_by(StoryPost.created_at.desc())
             .limit(SHOWN)
         )
+        pages = sorted(p.stem for p in looks.glob("*.yaml") if p.stem != "default")
+        mine = session.get(Setting, f"story_page:{account.id}")
         return {
-            "pages": sorted(p.stem for p in looks.glob("*.yaml") if p.stem != "default"),
+            "pages": pages,
+            # The page this person last worked on, and each page's language when its look
+            # says it: the form starts on them.
+            "page": mine.value if mine is not None and mine.value in pages else None,
+            "langs": {p: lang for p in pages if (lang := carousel.look_for(p, looks).lang)},
             "posts": [view(r) for r in rows],
         }
+
+    def remember_page(page: str, account, session: Session) -> None:
+        session.merge(Setting(key=f"story_page:{account.id}", value=page.lower()))
 
     def get_post(post_id: str, account, session: Session) -> dict:
         return view(find(post_id, session, account))
 
     def make_post(body: StoryRequest, account, session: Session) -> dict:
         story_user(account, session)
+        remember_page(body.page, account, session)
         return start("post", body.model_dump(), account, session)
 
     def make_ideas(body: StoryIdeasRequest, account, session: Session) -> dict:
         story_user(account, session)
         singers = [s.strip()[:80] for s in body.singers if s.strip()]
-        if not singers:
-            raise HTTPException(422, "name at least one singer")
-        return start("ideas", {"singers": singers, "lang": body.lang}, account, session)
+        if not singers and not body.page:
+            raise HTTPException(422, "choose a page, or name at least one singer")
+        asked: dict = {"singers": singers, "lang": body.lang or "it"}
+        if body.page:
+            page = body.page.lower()
+            look = carousel.look_for(page, settings.presets_dir / "carousels")
+            asked |= {"page": page, "lang": body.lang or look.lang or "it"}
+            remember_page(page, account, session)
+        return start("ideas", asked, account, session)
 
     def slide(post_id: str, number: int, account, session: Session) -> Path:
         """The file of the post's picture `number` (the cover is 0)."""
@@ -176,6 +196,8 @@ def language(code: str | None) -> str:
 def title(view: dict) -> str:
     asked = view["asked"]
     if view["kind"] == "ideas":
+        if not asked.get("singers") and asked.get("page"):
+            return f"Story ideas for @{asked['page']}, from its own posts"
         return "Story ideas: " + ", ".join(asked.get("singers") or [])
     return f"{asked.get('singer', '')}: {asked.get('idea', '')}"
 
@@ -241,6 +263,13 @@ def readable(view: dict, base: str) -> dict:
     out["message"], out["error"] = view["message"], view["error"]
     if view["kind"] == "ideas":
         out["singers"] = asked.get("singers") or []
+        if asked.get("page"):
+            out["page"] = asked["page"]
+        if "singers" in result or result.get("note"):
+            # Asked for a page alone: the singers its own posts suggested, each with why
+            # (and whether ideas were asked for them), and what was read of the page.
+            out["suggested_singers"] = result.get("singers") or []
+            out["how_the_singers_were_found"] = result.get("note", "")
         out["ideas"] = [
             {
                 "singer": i.get("singer", ""),
@@ -357,6 +386,7 @@ def add_tools(studio, ops) -> None:
         base = studio.base(request)
         return {
             "pages": found["pages"],
+            "page_languages": found["langs"],
             "posts": [summary(v, base) for v in found["posts"][:limit]],
         }
 
@@ -443,17 +473,37 @@ def add_tools(studio, ops) -> None:
     @tool(annotations=CHANGE)
     async def suggest_story_ideas(
         ctx: Context,
+        page: Annotated[
+            str | None,
+            Field(
+                description="The Instagram page the stories are for, without @. Given with "
+                "no singers, the editor reads the page's own posts and works out the singers "
+                "itself: those it posts that do best, and others like them it hasn't posted."
+            ),
+        ] = None,
         singers: Annotated[
-            list[str], Field(description="One to five singers or bands to find stories about.")
-        ],
-        lang: Annotated[Lang, Field(description="The page's language.")] = "it",
+            list[str] | None,
+            Field(
+                description="Up to five singers or bands to find stories about; leave out "
+                "to have the page's own posts say which."
+            ),
+        ] = None,
+        lang: Annotated[
+            Lang | None,
+            Field(description="The page's language; left out, the page's own (else Italian)."),
+        ] = None,
     ) -> dict:
-        """Starts a list of story ideas for these singers, from their news and Wikipedia
-        articles. Takes a minute or two; call wait_for_story_post next, then
-        create_story_post with the idea the person chooses."""
+        """Starts a list of story ideas: for the singers named, or (a page and no
+        singers) for the singers the page's own posts suggest, from their news and
+        Wikipedia articles, leaving out stories already made for the page. Takes a few
+        minutes; call wait_for_story_post next (it also says which singers were suggested
+        and why), then create_story_post with the idea the person chooses. One of page
+        and singers is needed."""
 
         def work(account, session, request):
-            body = StoryIdeasRequest(singers=singers, lang=lang)
+            body = StoryIdeasRequest(
+                singers=singers or [], page=(page or "").strip().lstrip("@") or None, lang=lang
+            )
             ops.list_posts(account, session)
             not_too_many(account, session)
             return ops.make_ideas(body, account, session)

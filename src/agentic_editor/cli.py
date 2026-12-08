@@ -187,6 +187,32 @@ def _carousel_ideas(args: argparse.Namespace) -> int:
     return 0
 
 
+def _carousel_singers(args: argparse.Namespace) -> int:
+    """The singers a page's stories could be about, from its own posts (pagesingers.py).
+    Here the page is read by a web search only: a connected account is a person's."""
+    from agentic_editor import carousel, pagesingers
+    from agentic_editor.router import ModelRouter
+
+    settings = get_settings()
+    router = ModelRouter(settings, detect(settings))
+    page = args.page.lower().lstrip("@")
+    lang = args.lang or carousel.look_for(page).lang or "it"
+    found = pagesingers.suggest(
+        page,
+        lang,
+        router.planner,
+        carousel.Web(serper_key=settings.serper_api_key),
+        lambda: pagesingers.searched(page),
+        progress=print,
+    )
+    print(found.message)
+    asked = pagesingers.pick(found.singers)
+    for singer in found.singers:
+        mark = "*" if any(singer is s for s in asked) else " "
+        print(f"{mark} [{singer.kind:7}] {singer.name}: {singer.why}  {singer.article}")
+    return 0 if found.singers else 1
+
+
 def _presets(args: argparse.Namespace) -> int:
     for name, preset in load_presets(get_settings().presets_dir).items():
         print(
@@ -444,6 +470,12 @@ def main(argv: list[str] | None = None) -> int:
     told.add_argument("singers", nargs="+", help="the singers that do best on the page")
     told.add_argument("--lang", default="it", choices=["it", "es", "en", "fr", "pt"])
     told.set_defaults(handler=_carousel_ideas)
+    who = commands.add_parser(
+        "carousel-singers", help="the singers a page's stories could be about (* = asked first)"
+    )
+    who.add_argument("page", help="the Instagram page (its name)")
+    who.add_argument("--lang", choices=["it", "es", "en", "fr", "pt"], help="default: the page's")
+    who.set_defaults(handler=_carousel_singers)
 
     args = parser.parse_args(argv)
     logs.setup(logging.DEBUG if args.verbose else logging.INFO)

@@ -44,7 +44,8 @@ The slides (write, draw):
   sentence too long for one slide goes on over the next ("…"), cut where a clause ends.
 
 Ideas (ideas): for the singers that did best on a page, their news of the last two weeks
-(Google News) and their Wikipedia articles, from which the model proposes stories."""
+(Google News) and their Wikipedia articles, from which the model proposes stories. Which
+singers those are, the page's own posts say (pagesingers.py)."""
 
 import html
 import json
@@ -166,6 +167,7 @@ TRUSTED = (
 YUNET = "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
 SFACE = "https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx"
 WIKI_UA = "agentic-editor/0.1 (story carousels; local research tool)"
+WIKI_WAIT = 60.0  # the longest Wikimedia's "try again in N seconds" is waited
 UA = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"
@@ -287,9 +289,13 @@ class Web:
         self.serper_key = serper_key
 
     def wiki(self, url: str, **params) -> dict:
-        """A Wikimedia API answer, slowly: it turns quick askers away with an empty page."""
-        for wait in (self.pause, self.pause * 4, self.pause * 10):
-            time.sleep(wait)
+        """A Wikimedia API answer, slowly: it turns quick askers away with an empty page,
+        and its search (a few searches in a row are enough) with "429" and how many
+        seconds to wait, which are waited: asked again sooner, a singer with an article
+        came back as one without."""
+        told = 0.0
+        for wait in (self.pause, self.pause * 4, self.pause * 10, self.pause * 10):
+            time.sleep(max(wait, told))
             try:
                 # Wikimedia turns a browser's name from a script away: it asks scripts to
                 # say what they are (its User-Agent policy). Bing wants a browser's.
@@ -298,6 +304,9 @@ class Web:
                 continue
             if r.status_code == 200 and r.content.strip():
                 return r.json()
+            after = r.headers.get("retry-after", "") if r.status_code == 429 else ""
+            # With no pause (a test's web) nothing is waited for.
+            told = min(float(after), WIKI_WAIT) if after.isdigit() and self.pause else 0.0
         return {}
 
     def article(self, name: str, lang: str, title: str | None = None) -> dict:
@@ -334,6 +343,53 @@ class Web:
             "image": (page.get("original") or {}).get("source"),
             "links": {link["lang"]: link["*"] for link in page.get("langlinks", [])},
             "qid": (page.get("pageprops") or {}).get("wikibase_item"),
+            # A page that lists what a name may mean ("Mina"): about no one.
+            "ambiguous": "disambiguation" in (page.get("pageprops") or {}),
+        }
+
+    def alike(self, title: str, lang: str, count: int = 25) -> list[dict]:
+        """The articles Wikipedia's search finds most like this one (its "morelike:"), the
+        most alike first: each one's title and Wikidata item. Albums and songs are among
+        them (see musicians); pages that list a name's meanings are not."""
+        got = self.wiki(
+            f"https://{lang}.wikipedia.org/w/api.php",
+            action="query",
+            generator="search",
+            gsrsearch=f"morelike:{title}",
+            gsrnamespace=0,
+            gsrlimit=count,
+            prop="pageprops",
+            format="json",
+        )
+        pages = sorted(
+            (got.get("query", {}).get("pages", {}) or {}).values(),
+            key=lambda page: page.get("index", 0),
+        )
+        return [
+            {"title": page["title"], "qid": (page.get("pageprops") or {}).get("wikibase_item")}
+            for page in pages
+            if "disambiguation" not in (page.get("pageprops") or {})
+        ]
+
+    def musicians(self, qids: list[str]) -> set[str] | None:
+        """Which of these Wikidata items are a singer, a musician or a band: its occupation
+        or what it is says so, in any language. None when Wikidata didn't answer."""
+        ids = [q for q in dict.fromkeys(qids) if re.fullmatch(r"Q\d+", q or "")]
+        if not ids:
+            return set()
+        query = (
+            "SELECT DISTINCT ?item WHERE { VALUES ?item { "
+            + " ".join(f"wd:{q}" for q in ids)
+            + " } { ?item wdt:P106/wdt:P279* wd:Q639669 } UNION { ?item wdt:P106 wd:Q177220 } "
+            "UNION { ?item wdt:P31/wdt:P279* wd:Q2088357 } }"
+        )
+        got = self.wiki("https://query.wikidata.org/sparql", query=query, format="json")
+        if "results" not in got:
+            return None
+        return {
+            row["item"]["value"].rsplit("/", 1)[-1]
+            for row in got["results"].get("bindings", [])
+            if row.get("item", {}).get("value")
         }
 
     def portraits(self, name: str, qid: str | None) -> list[str]:
@@ -625,6 +681,7 @@ class Look:
     size: int = 62  # a slide's letters at their largest
     cover_size: int = 124
     words: int = 26  # most words on one slide: a longer sentence goes on over the next
+    lang: str = ""  # the language the page writes in (it, es, en...), when its file says
 
 
 def look_for(page: str, directory: Path | None = None) -> Look:
@@ -1109,7 +1166,11 @@ IDEAS = (
     "famous songs work best. From the material below give 8 ideas, each one a story the "
     "material itself tells (never invent): singer, kind ('recent' or 'past'), idea (one "
     "line, in English: what the story is), hook (the cover headline, in {language}, under "
-    "14 words), why (one line in English: why people would care).\n\n{material}"
+    "14 words), why (one line in English: why people would care).{made}\n\n{material}"
+)
+MADE = (
+    "\nThe page already posted these stories: never propose one of them again, nor the "
+    "same story in other words:\n{stories}"
 )
 
 
@@ -1119,8 +1180,11 @@ def ideas(
     planner: Callable,
     web: Web,
     progress: Callable[[str], None] = lambda message: None,
+    made: list[tuple[str, str]] | None = None,
 ) -> list[dict]:
-    """Story ideas for these singers, from their news and Wikipedia articles."""
+    """Story ideas for these singers, from their news and Wikipedia articles. `made`: the
+    stories (singer, idea) the page already posted, which the model is told to leave out
+    (pagesingers.fresh drops the ones it proposes all the same)."""
     lines = []
     for name in singers:
         progress(f"reading about {name}")
@@ -1144,7 +1208,12 @@ def ideas(
         },
         "required": ["ideas"],
     }
-    prompt = IDEAS.format(language=LANGS.get(lang, lang), material="\n".join(lines))
+    told = "\n".join(f"- {singer}: {idea}" for singer, idea in (made or [])[:40])
+    prompt = IDEAS.format(
+        language=LANGS.get(lang, lang),
+        material="\n".join(lines),
+        made=MADE.format(stories=told) if told else "",
+    )
     with planner() as llm:
         try:
             got = llm.chat_json([{"role": "user", "content": prompt}], schema)
