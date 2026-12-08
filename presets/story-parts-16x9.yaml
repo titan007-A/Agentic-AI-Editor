@@ -9,7 +9,8 @@ max_duration: 3600
 bitrate_mbps: 6
 parts:
   enabled: true
-  length: 300
+  shortest: 90
+  longest: 150
   label: "Part {part}"
   last_label: "Last Episode"
   caption: "Part {part}"

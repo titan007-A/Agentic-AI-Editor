@@ -1239,8 +1239,8 @@ def part_cuts(
 ) -> list[parts.Boundary]:
     """Where the video is cut into the preset's parts, kept with the video so a part made
     again later starts and ends where it did."""
-    length = preset.parts.length
-    if parts.count(duration, length) == 1:
+    shortest, longest = preset.parts.shortest, preset.parts.longest
+    if parts.count(duration, shortest, longest) == 1:
         return []
 
     def find() -> list[dict]:
@@ -1262,13 +1262,13 @@ def part_cuts(
             quiet = audio_levels.pauses(ffmpeg.read_audio(wav, 16000), 16000)
         progress("analyze", "looking for scene changes near the cuts")
         changes, blacks = [], []
-        for start, end in parts.windows(duration, length):
+        for start, end in parts.windows(duration, shortest, longest):
             changes += scenes.detect_cuts_between(source.path, start, end)
             blacks += scenes.black_between(source.path, start, end)
-        cuts = parts.boundaries(duration, length, words, quiet, changes, blacks)
+        cuts = parts.boundaries(duration, shortest, longest, words, quiet, changes, blacks)
         return [asdict(b) for b in cuts]
 
-    found = cached(work_dir / f"parts-v1-{length}.json", find)
+    found = cached(work_dir / f"parts-v2-{shortest}-{longest}.json", find)
     return [parts.Boundary(**b) for b in found]
 
 
