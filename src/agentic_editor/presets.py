@@ -447,8 +447,10 @@ class Parts(Strict):
     and the label as its post caption. Nothing is trimmed, cropped or captioned."""
 
     enabled: bool = False
-    # Seconds aimed at for each part; each ends at a pause near it, never mid-sentence.
-    length: int = Field(default=300, ge=30, le=600)
+    # No part is shorter or longer than this many seconds, where the video's length allows
+    # it; each ends at a pause between the two, never mid-sentence.
+    shortest: int = Field(default=90, ge=10, le=600)
+    longest: int = Field(default=150, ge=20, le=900)
     # {part} is the part's number, {parts} how many there are.
     label: str = Field(default="Part {part}", max_length=60)
     # The last part's label instead; empty: numbered like the rest.
@@ -466,6 +468,24 @@ class Parts(Strict):
     position: Literal["top-left", "bottom"] = "top-left"
     offset: int = Field(default=52, ge=0, le=4000, description="px from the bottom to the label")
     margin: int = Field(default=28, ge=0, le=2000, description="px round the corner texts")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _length_is_now_a_range(cls, data: object) -> object:
+        # Older files gave one length to aim at; parts strayed up to a third from it.
+        if isinstance(data, dict) and "length" in data:
+            data = dict(data)
+            length = data.pop("length")
+            if isinstance(length, int | float) and not isinstance(length, bool):
+                data.setdefault("shortest", max(10, round(0.75 * length)))
+                data.setdefault("longest", min(900, round(1.25 * length)))
+        return data
+
+    @model_validator(mode="after")
+    def _range_in_order(self) -> "Parts":
+        if self.shortest > self.longest:
+            raise ValueError("the shortest part is longer than the longest")
+        return self
 
 
 class Preset(Strict):

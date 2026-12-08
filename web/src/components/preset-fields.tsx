@@ -163,7 +163,8 @@ export const PARTS_SWITCH: Field[] = [
 ];
 
 export const PARTS_FIELDS: Field[] = [
-  { path: "parts.length", label: "Each part about this long (s, 30 to 600)", kind: "number" },
+  { path: "parts.shortest", label: "No part shorter than (s)", kind: "number" },
+  { path: "parts.longest", label: "No part longer than (s)", kind: "number" },
   { path: "parts.page_name", label: "Page name, top right (empty: none)", kind: "text" },
   { path: "parts.label", label: "Label ({part}: its number)", kind: "text" },
   {

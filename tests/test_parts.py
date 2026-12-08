@@ -38,24 +38,51 @@ def ended(words: list[Word], at: float, pause: float = 0.0) -> None:
 
 @pytest.mark.parametrize(
     ("duration", "number"),
-    [(40, 1), (440, 1), (460, 2), (1488.7, 5), (1700, 6), (1800, 6), (3000, 10)],
+    [(40, 1), (150, 1), (181, 2), (240, 2), (301, 3), (1488.7, 12), (1680, 14), (3000, 25)],
 )
-def test_there_are_as_many_parts_as_bring_them_nearest_the_length(duration, number):
-    assert parts.count(duration, 300) == number
-    cuts = parts.boundaries(duration, 300, talk(duration))
+def test_every_part_is_between_the_shortest_and_the_longest(duration, number):
+    assert parts.count(duration, 90, 150) == number
+    words = talk(duration)
+    # Sentences end at places that would pull a cut out of the range if it were only aimed at.
+    for at in range(20, int(duration) - 5, 67):
+        ended(words, at + 0.2, pause=0.3)
+    cuts = parts.boundaries(duration, 90, 150, words)
     edges = [0, *(c.time for c in cuts), duration]
     lengths = [b - a for a, b in pairwise(edges)]
-    assert len(lengths) == number and min(lengths) >= min(duration, 200)
+    assert len(lengths) == number
+    assert min(lengths) >= min(duration, 90) and max(lengths) <= 150
+
+
+def test_a_length_no_number_of_parts_fits_misses_by_least():
+    # 170 s: one part is 20 s too long, two are 5 s too short each.
+    assert parts.count(170, 90, 150) == 2
+    (cut,) = parts.boundaries(170, 90, 150, talk(170))
+    assert cut.time == pytest.approx(85, abs=1)
+
+
+def test_a_cut_keeps_enough_for_the_parts_after_it():
+    words = talk(290)
+    ended(words, 138.2, pause=0.5)  # a fine place, but it would leave 152 s for one part
+    ended(words, 152.2, pause=0.5)  # and this one would make the first part 152 s
+    (cut,) = parts.boundaries(290, 100, 150, words)
+    assert 140 <= cut.time <= 150
+
+
+def test_an_older_file_with_one_length_still_loads():
+    old = Parts.model_validate({"enabled": True, "length": 300})
+    assert (old.shortest, old.longest) == (225, 375)
+    with pytest.raises(ValueError, match="shortest"):
+        Parts(shortest=200, longest=100)
 
 
 def test_no_part_is_longer_than_instagram_takes():
-    assert parts.count(1300, 600) == 2
+    assert parts.count(1300, 600, 900) == 2
 
 
 def test_a_part_ends_after_a_sentence_never_in_the_middle_of_one():
     words = talk(600)
     ended(words, 262)  # the only sentence end anywhere near the middle
-    (cut,) = parts.boundaries(600, 300, words, quiet=[(300.0, 300.9)], scenes=[300.4])
+    (cut,) = parts.boundaries(600, 225, 375, words, quiet=[(300.0, 300.9)], scenes=[300.4])
     assert cut.time == pytest.approx(262.5, abs=0.3) and cut.clean
     assert cut.why.startswith("after a sentence")
 
@@ -64,23 +91,23 @@ def test_the_sentence_end_with_a_pause_and_a_scene_change_wins():
     words = talk(600)
     ended(words, 298)  # nearer, but the next line follows at once
     ended(words, 320, pause=0.4)
-    (cut,) = parts.boundaries(600, 300, words, scenes=[320.3])
+    (cut,) = parts.boundaries(600, 225, 375, words, scenes=[320.3])
     assert cut.time == 320.3 and "scene change" in cut.why and "pause" in cut.why
 
 
 def test_a_pause_whisper_hid_inside_a_word_is_heard():
     words = talk(600)
     ended(words, 310)
-    (cut,) = parts.boundaries(600, 300, words, quiet=[(310.3, 310.55)])
+    (cut,) = parts.boundaries(600, 225, 375, words, quiet=[(310.3, 310.55)])
     assert cut.time == pytest.approx(310.42, abs=0.05)
 
 
 def test_without_punctuation_the_cut_goes_in_a_pause_and_says_so():
     words = talk(600)
-    (cut,) = parts.boundaries(600, 300, words, quiet=[(330.0, 330.6)])
+    (cut,) = parts.boundaries(600, 225, 375, words, quiet=[(330.0, 330.6)])
     assert cut.time == pytest.approx(330.3, abs=0.3) and not cut.clean
     assert cut.why.startswith("at a break")
-    (blind,) = parts.boundaries(600, 300, words)
+    (blind,) = parts.boundaries(600, 225, 375, words)
     assert not blind.clean and "no pause" in blind.why
 
 
@@ -88,12 +115,12 @@ def test_a_fade_through_black_in_the_break_is_where_the_part_ends():
     words = talk(600)
     ended(words, 300, pause=4.8)
     at = next(w.end for w in words if w.text == "done.")
-    (cut,) = parts.boundaries(600, 300, words, scenes=[at + 1.1], blacks=[at + 2.1])
+    (cut,) = parts.boundaries(600, 225, 375, words, scenes=[at + 1.1], blacks=[at + 2.1])
     assert cut.time == at + 2.1 and "black" in cut.why
 
 
 def test_a_video_without_words_is_cut_at_a_scene_change():
-    (cut,) = parts.boundaries(600, 300, [], scenes=[100, 291.0, 500])
+    (cut,) = parts.boundaries(600, 225, 375, [], scenes=[100, 291.0, 500])
     assert cut.time == 291.0
 
 
@@ -112,7 +139,11 @@ def test_the_labels_and_captions():
 
 def test_the_shipped_preset_keeps_the_whole_video_and_names_no_page():
     preset = load_preset(SHIPPED)
-    assert preset.parts.enabled and preset.parts.length == 300 and preset.parts.page_name == ""
+    assert (
+        preset.parts.enabled
+        and (preset.parts.shortest, preset.parts.longest) == (90, 150)
+        and preset.parts.page_name == ""
+    )
     assert preset.size == (1920, 1080)
     assert not (preset.captions.enabled or preset.watermarks.blur or preset.hook.enabled)
     assert not preset.post_caption.enabled
