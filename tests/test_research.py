@@ -1463,6 +1463,31 @@ def test_still_pictures_ai_and_lyric_edits_are_left_out_before_rating():
     assert research.not_wanted(Reel("C0DE", "", "", caption="Provided to YouTube by X"), True) == ""
 
 
+def test_ai_baby_researches_leave_out_tiktok_videos_under_45_seconds():
+    # The two requests the rule was asked for, as they were stored, and ones it isn't for.
+    for wanted in (
+        "ai video for baby AI-generated videos featuring cute babies or infants.",
+        " Find viral, high-action slapstick reels of joyful, laughing AI babies",
+        "AI bachche wali videos",
+    ):
+        assert research.wants_ai_babies(wanted), wanted
+    for wanted in ("funny babies laughing", "AI videos of cats", "Selena live in 1994"):
+        assert not research.wants_ai_babies(wanted), wanted
+
+    def video(code, duration):
+        return Reel(code, "", "", title="AI baby skiing", duration=duration)
+
+    assert research.too_short(video("tt:7300000000000000001", 12.0)) == research.TOO_SHORT
+    assert research.too_short(video("tt:7300000000000000002", 44.9)) == research.TOO_SHORT
+    assert research.too_short(video("tt:7300000000000000003", 45.0)) == ""
+    assert research.too_short(video("tt:7300000000000000004", 62.0)) == ""
+    # A length TikTok didn't give can't be judged; other sites are left alone.
+    assert research.too_short(video("tt:7300000000000000005", None)) == ""
+    assert research.too_short(video("yt:S0000000001", 12.0)) == ""
+    assert research.too_short(video("C0DE", 12.0)) == ""
+    assert research.TOO_SHORT == "shorter than 45 s"
+
+
 def test_instagram_keeps_its_tenth_of_a_short_list_too():
     def reels(youtube, instagram):
         return [Reel(f"yt:Y{i:010d}", "", "") for i in range(youtube)] + [

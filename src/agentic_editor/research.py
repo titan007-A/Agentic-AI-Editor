@@ -599,6 +599,13 @@ MADE_WITH_AI = re.compile(
 )
 ASKS_FOR_AI = re.compile(r"\b(?:ai|artificial intelligence)\b", re.IGNORECASE)
 AI_MADE = "made with AI"
+# A research for AI videos of babies (the owner's rule): on TikTok most of them are a few
+# seconds long, too little to edit, so the ones under AI_BABY_MIN seconds are left out.
+ASKS_FOR_BABIES = re.compile(
+    r"\b(?:bab(?:y|ies)|infants?|toddlers?|newborns?|bach?ch[aeo]\w*)\b", re.IGNORECASE
+)
+AI_BABY_MIN = 45.0
+TOO_SHORT = f"shorter than {AI_BABY_MIN:.0f} s"
 # In a music research, a Short or reel that isn't a singer singing: a lyric edit, a ranking
 # or quiz, a compilation, someone's cover, an altered copy.
 NOT_A_PERFORMANCE = re.compile(
@@ -676,6 +683,19 @@ def not_wanted(reel: Reel, music: bool, wants_ai: bool = False) -> str:
     if music and not reel.full and (reel.junk or STREAM.search(reel.title or text.strip()[:150])):
         return NOT_PERFORMED
     return ""
+
+
+def wants_ai_babies(wanted: str) -> bool:
+    """Whether a research (its request and brief) is for AI videos of babies."""
+    return bool(ASKS_FOR_AI.search(wanted) and ASKS_FOR_BABIES.search(wanted))
+
+
+def too_short(reel: Reel) -> str:
+    """TOO_SHORT for a TikTok video under AI_BABY_MIN seconds, in a research for AI videos
+    of babies (see wants_ai_babies); "" for one long enough, on another site, or whose
+    length TikTok didn't give."""
+    short = reel.duration is not None and reel.duration < AI_BABY_MIN
+    return TOO_SHORT if reel.on_tiktok and short else ""
 
 
 def instagram_share(picked: list[Reel], share: float = 0.1) -> tuple[list[Reel], int]:
@@ -1982,8 +2002,11 @@ def run(
     left_out["low quality"] = sum(r.quality == "low" for r in reels)
     reels = [r for r in reels if r.quality != "low"]
     wants_ai = bool(ASKS_FOR_AI.search(f"{description} {brief}"))
+    ai_babies = wants_ai_babies(f"{description} {brief}")
     for r in reels:
-        r.unfit = not_wanted(r, bool(music) or many, wants_ai)
+        r.unfit = not_wanted(r, bool(music) or many, wants_ai) or (
+            too_short(r) if ai_babies else ""
+        )
     unfit.update(r.unfit for r in reels if r.unfit)
     reels = [r for r in reels if not r.unfit]
     year = before_year(context, description) if music or many else None
