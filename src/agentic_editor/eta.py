@@ -26,21 +26,27 @@ def _aware(at: datetime | None) -> datetime | None:
     return at if at.tzinfo else at.replace(tzinfo=UTC)
 
 
+def kind(presets: list[str], phase: str | None) -> tuple[str, ...]:
+    """What a job's time is compared by: its presets, and for a video cut on the Parts tab
+    which go it is (Job.parts_phase): the trial makes one part, the rest all the others."""
+    return (*presets, f"parts:{phase}") if phase else tuple(presets)
+
+
 def usual_times(session: Session) -> tuple[dict[tuple[str, ...], float], float | None]:
-    """The median time recent jobs took, by their presets, and over all of them."""
+    """The median time recent jobs took, by their kind, and over all of them."""
     rows = session.execute(
-        select(Job.presets, Job.started_at, Job.updated_at)
+        select(Job.presets, Job.parts_phase, Job.started_at, Job.updated_at)
         .where(Job.status == "done", Job.started_at.is_not(None))
         .order_by(Job.updated_at.desc())
         .limit(HISTORY)
     ).all()
     by: dict[tuple[str, ...], list[float]] = {}
     every: list[float] = []
-    for presets, started, ended in rows:
+    for presets, phase, started, ended in rows:
         took = (_aware(ended) - _aware(started)).total_seconds()
         if took <= 0:
             continue
-        by.setdefault(tuple(presets), []).append(took)
+        by.setdefault(kind(presets, phase), []).append(took)
         every.append(took)
     return {k: median(v) for k, v in by.items()}, (median(every) if every else None)
 
@@ -75,7 +81,7 @@ def estimates(session: Session, workers: int, now: datetime | None = None) -> di
     slots: list[float] = []
     for job in active:
         if job.status == "running":
-            left = left_running(job, by.get(tuple(job.presets), overall), now)
+            left = left_running(job, by.get(kind(job.presets, job.parts_phase), overall), now)
             if left is not None:
                 out[job.id] = left
             slots.append(left or 0)
@@ -83,7 +89,7 @@ def estimates(session: Session, workers: int, now: datetime | None = None) -> di
     for job in active:
         if job.status != "queued":
             continue
-        own = by.get(tuple(job.presets), overall)
+        own = by.get(kind(job.presets, job.parts_phase), overall)
         if own is None:
             continue
         if job.wait_until is not None:

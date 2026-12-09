@@ -79,6 +79,11 @@ class Job(Base):
     # laid over the shipped parts preset when it runs (presets.parts_tab). None: a job
     # made with a preset of its owner's.
     parts: Mapped[dict | None] = mapped_column(JSON)
+    # A job of the Parts tab is made in two goes (jobs.TRIAL): "trial", only the first
+    # part is made and the job is done with the others waiting; "rest" once Produce more
+    # asked for them. None: every part at once (a job from before the trial, one made with
+    # a preset, one part made again).
+    parts_phase: Mapped[str | None] = mapped_column(String(8))
     # When a worker took it up: whose turn is next goes by who was served last.
     started_at: Mapped[datetime | None]
     # Queued but not before then: YouTube asked this computer to wait (jobs.wait_for_youtube).

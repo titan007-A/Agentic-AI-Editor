@@ -55,16 +55,27 @@ from agentic_editor.db import (
     NicheSchedule,
     NicheSearch,
     Output,
+    PresetBuffer,
     Research,
     ResearchAccount,
     ResearchItem,
     ResearchMessage,
+    Setting,
     StoryPost,
     StyleDraft,
     User,
     make_sessionmaker,
 )
-from agentic_editor.presets import PostCaption, Preset, load_presets, parts_tab, pickable
+from agentic_editor.presets import (
+    PARTS_TAB,
+    PARTS_TAB_BEFORE,
+    PARTS_TABS,
+    PostCaption,
+    Preset,
+    load_presets,
+    parts_tab,
+    pickable,
+)
 from agentic_editor.router import ModelRouter
 from agentic_editor.settings import Settings, get_settings
 
@@ -98,12 +109,37 @@ def sessions() -> sessionmaker:
 
 def presets_of(job: Job, owner: User | None, settings: Settings) -> dict[str, Preset]:
     """The presets a job is made with: its owner's, and for a job started on the Parts tab
-    the tab's own (Job.parts over the shipped one) in place of any of theirs of that name."""
+    the tab's own (Job.parts over the shipped one, the one of its day: PARTS_TABS) in place
+    of any of theirs of that name."""
     available = load_presets(accounts.presets_dir(owner, settings.presets_dir))
     if job.parts is not None:
-        tab = parts_tab(job.parts)
-        available[tab.name] = tab
+        for name in PARTS_TABS:
+            if name in job.presets:
+                available[name] = parts_tab(job.parts, name)
     return available
+
+
+# A video cut on the Parts tab is made in two goes (Job.parts_phase): first only part 1,
+# a trial to look at (owner, 2026-12-09), the cuts planned for the whole video all the
+# same; then, when Produce more asks, every part after it, in the same job and folder.
+TRIAL = "trial"
+REST = "rest"
+PHASE_NOTES = {TRIAL: "part: 1", REST: "part: 2+"}  # as pipeline.parts_asked reads them
+
+
+def phase_notes(notes: str | None, phase: str | None) -> str | None:
+    """The job's notes as its run gets them: with the line that says which parts this go
+    makes, last, so it wins over a part asked for earlier."""
+    line = PHASE_NOTES.get(phase or "")
+    return "\n".join(n for n in (notes, line) if n) if line else notes
+
+
+def parts_waiting(job: Job) -> int:
+    """How many parts of a video are planned and not made yet: all but the first, for a
+    job whose trial part is ready; 0 for every other job."""
+    if job.parts_phase != TRIAL or job.status != "done":
+        return 0
+    return max(0, max(((o.edl or {}).get("parts") or 0 for o in job.outputs), default=0) - 1)
 
 
 class Tracker:
@@ -337,7 +373,8 @@ def run_job(job_id: str, Session: sessionmaker, settings: Settings, run=pipeline
             job.status, job.wait_until = "running", None
             job.started_at = job.started_at or datetime.now(UTC)
             db.commit()
-            source, preset_names, notes = job.source, list(job.presets), job.notes
+            source, preset_names = job.source, list(job.presets)
+            notes = phase_notes(job.notes, job.parts_phase)
             trim = job.trim
             owner = db.get(User, job.owner_id) if job.owner_id else None
             available = presets_of(job, owner, settings)
@@ -360,6 +397,7 @@ def run_job(job_id: str, Session: sessionmaker, settings: Settings, run=pipeline
         with Session() as db:
             job = db.get(Job, job_id)
             job.title = result.title
+            earlier = len(job.outputs)  # the trial part, when this go made the rest
             for out in result.outputs:
                 job.outputs.append(
                     Output(
@@ -382,22 +420,27 @@ def run_job(job_id: str, Session: sessionmaker, settings: Settings, run=pipeline
                 )
             job.status, job.stage, job.progress = "done", "done", 1.0
             db.flush()
+            made = list(job.outputs)[earlier:]
             try:
                 autopilot.file_outputs(db, job)
+                autopilot.file_parts(db, job, made)
             except Exception:  # the videos are made; only their folder is missing
-                log.exception("job %s: couldn't put its videos in the feed's folder", job_id)
-            fun.record(db, list(job.outputs), job.owner_id)
-            for output in job.outputs:
+                log.exception("job %s: couldn't put its videos in their folder", job_id)
+            fun.record(db, made, job.owner_id)
+            for output in made:
                 if output.caption:
                     fun.mark(db, output.id, captioned=True)
             # Some versions made and some not is still a finished job; the rest is in its error.
             job.error = "; ".join(result.failures) or None
             message = "all presets rendered" if not result.failures else "rendered, with failures"
+            if left := parts_waiting(job):
+                message = (
+                    f"part 1 is ready as a trial; {left} more part{'s' if left != 1 else ''} "
+                    "wait for Produce more"
+                )
             db.add(Event(job_id=job_id, stage="finished", message=message, progress=1.0))
-            wanted = {
-                o.id: available[o.preset].post_caption for o in job.outputs if o.preset in available
-            }
-            captioned = [o for o in job.outputs if o.id in wanted and wanted[o.id].enabled]
+            wanted = {o.id: available[o.preset].post_caption for o in made if o.preset in available}
+            captioned = [o for o in made if o.id in wanted and wanted[o.id].enabled]
             for output in [o for o in captioned if wanted[o.id].copies]:
                 copy_caption(db, output, settings.media_dir)
             captioned = [o for o in captioned if not wanted[o.id].copies]
@@ -1617,6 +1660,32 @@ CHAT = answer_chat.task_class.__name__
 ANIMATE = animate.task_class.__name__
 HUNT = hunt.task_class.__name__
 READ = read_pdf_list.task_class.__name__
+
+
+PARTS_SETTLED = "parts_settled"  # the setting that says settle_parts has run
+
+
+def settle_parts(Session: sessionmaker) -> None:
+    """Once, the first time the server starts with a video's parts in a folder of their
+    own and the tab's videos vertical: the parts made before go into their videos' folders
+    on the piles, and the Buffer channels kept for the tab's videos under its earlier
+    preset's name are kept under the new one too."""
+    with Session() as db:
+        if db.get(Setting, PARTS_SETTLED) is not None:
+            return
+        filed = autopilot.file_earlier_parts(db)
+        links = db.scalars(select(PresetBuffer).where(PresetBuffer.preset.in_(PARTS_TAB_BEFORE)))
+        for link in links.all():
+            if db.get(PresetBuffer, (link.owner_id, PARTS_TAB)) is None:
+                db.add(
+                    PresetBuffer(
+                        owner_id=link.owner_id, preset=PARTS_TAB, channels=list(link.channels)
+                    )
+                )
+                db.flush()
+        db.add(Setting(key=PARTS_SETTLED, value="1"))
+        db.commit()
+    log.info("parts settled: %d earlier part(s) put in their videos' folders", filed)
 
 
 def recover(Session: sessionmaker) -> None:

@@ -1,0 +1,29 @@
+name: story-parts-9x16
+label: Story in parts
+platform: instagram_reels
+aspect_ratio: "9:16"
+resolution: 1080x1920
+fps: 30
+min_duration: 1
+max_duration: 3600
+bitrate_mbps: 6
+parts:
+  enabled: true
+  shortest: 90
+  longest: 150
+  label: "Part {part}"
+  last_label: "Last Episode"
+  caption: "Part {part}"
+  page_name: ""
+  size: 46
+  page_size: 34
+captions:
+  enabled: false
+hook:
+  enabled: false
+watermarks:
+  blur: false
+post_caption:
+  enabled: false
+framing:
+  mode: none

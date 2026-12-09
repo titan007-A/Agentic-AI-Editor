@@ -196,6 +196,11 @@ export type Job = {
   /** What was chosen on the Parts tab, for a job started there; null for one made with a
    * preset. */
   parts?: PartsChoices | null;
+  /** For a video cut on the Parts tab, part 1 first: "trial" until Produce more asks for
+   * the others, then "rest". Null: every part at once (also jobs from before the trial). */
+  parts_phase?: "trial" | "rest" | null;
+  /** How many parts are planned and wait for Produce more; 0 or absent: none. */
+  parts_waiting?: number;
   /** Its song, once known, with its label and year; absent from older servers. */
   song?: SongNotice | null;
   /** Queued but waiting until then: YouTube asked the server to wait (it tries again by
@@ -1693,6 +1698,8 @@ export const api = {
     request<Job[]>("POST", "/parts", { sources, ...choices }),
   /** One's own jobs that cut a video into parts, newest first. */
   partsJobs: () => request<Job[]>("GET", "/parts"),
+  /** Produce more: every part after the trial one, made by the same job. */
+  moreParts: (id: string) => request<Job>("POST", `/parts/${id}/more`),
   retryJob: (id: string) => request<Job>("POST", `/jobs/${id}/retry`),
   regenerate: (id: string, preset: string, notes: string, part?: number | null) =>
     request<Job>("POST", `/jobs/${id}/regenerate`, {

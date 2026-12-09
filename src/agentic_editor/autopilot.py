@@ -43,6 +43,7 @@ from agentic_editor.db import (
     InstagramChannel,
     Job,
     KickHunt,
+    Output,
     PileFolder,
     User,
 )
@@ -576,6 +577,32 @@ def file_outputs(db: Session, job: Job, now: datetime | None = None) -> None:
         if day:
             folder = _folder(db, owner, output.preset, day, folder.id)
         output.folder_id = folder.id
+
+
+PARTS_FOLDER = 60  # letters of a video's name its parts' folder is called by, at most
+
+
+def file_parts(db: Session, job: Job, outputs: list | None = None) -> None:
+    """Put a video's parts (presets.Parts) in one folder on the piles, named after the
+    video, inside their preset's folder: the trial part, the rest made later, and a part
+    made again by a job of its own all land in the same one. A part a feed's folder
+    already holds stays there."""
+    name = " ".join((job.title or "").replace("/", " ").split())[:PARTS_FOLDER].strip()
+    if not name:
+        return
+    for output in job.outputs if outputs is None else outputs:
+        if output.folder_id is None and (output.edl or {}).get("part"):
+            output.folder_id = _folder(db, job.owner_id, output.preset, name, None).id
+
+
+def file_earlier_parts(db: Session) -> int:
+    """The parts made before file_parts, each video's into its folder; how many were put
+    in one. Run once (jobs.settle_parts), so a part someone takes out of its folder
+    later stays out."""
+    loose = db.scalars(select(Output).where(Output.folder_id.is_(None))).all()
+    for job in db.scalars(select(Job).where(Job.id.in_({o.job_id for o in loose}))):
+        file_parts(db, job)
+    return sum(o.folder_id is not None for o in loose)
 
 
 def _check_logged(feed_id: int, Session: sessionmaker, start, **kwargs) -> None:
