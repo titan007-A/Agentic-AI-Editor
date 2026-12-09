@@ -132,6 +132,22 @@ def test_everyone_has_the_tab_until_it_is_set_otherwise(env, made):
     assert job["status"] == "done" and len(job["outputs"]) == 2
 
 
+def test_who_sees_everyones_work_sees_everyones_parts(env, made):
+    _, riya = employee(env, presets=[])
+    riyas = start(riya)["id"]
+    _, sam = employee(env, name="sam", presets=[])
+    assert sam.get("/api/parts").json() == []
+    with env.sessions() as db:
+        db.add(Setting(key="feature:all_work", value=json.dumps(["sam"])))
+        db.commit()
+    seen = sam.get("/api/parts").json()
+    assert [(j["id"], j["owner"]) for j in seen] == [(riyas, "riya")]
+    assert len(seen[0]["outputs"]) == 2
+    # The primary account, as before; the one who made them, only their own.
+    assert [j["id"] for j in env.client.get("/api/parts").json()] == [riyas]
+    assert [j["id"] for j in riya.get("/api/parts").json()] == [riyas]
+
+
 def test_the_job_is_in_the_usual_list_with_its_parts_as_outputs(env, made):
     job = start(env.client)
     listed = env.client.get("/api/jobs").json()
@@ -171,11 +187,12 @@ def test_the_tab_lists_its_jobs_and_the_earlier_ones_made_with_the_preset(env, m
     new = start(env.client)
     listed = [j["id"] for j in env.client.get("/api/parts").json()]
     assert listed == [new["id"], old["id"]] and usual["id"] not in listed
-    # Only one's own, also for the admin who sees everyone's renders.
+    # An employee sees only their own; the primary account, who sees everyone's renders,
+    # theirs too.
     _, riya = employee(env, presets=[])
     theirs = start(riya)
     assert [j["id"] for j in riya.get("/api/parts").json()] == [theirs["id"]]
-    assert theirs["id"] not in [j["id"] for j in env.client.get("/api/parts").json()]
+    assert theirs["id"] in [j["id"] for j in env.client.get("/api/parts").json()]
     assert theirs["id"] in [j["id"] for j in env.client.get("/api/jobs").json()]
 
 

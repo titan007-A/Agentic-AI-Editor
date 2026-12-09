@@ -2873,7 +2873,20 @@ def test_only_the_primary_account_sees_everyones_renders(env, monkeypatch, tmp_p
     assert arham.get("/api/feeds").json() == []
     assert arham.delete(f"/api/feeds/{feed.json()['id']}").status_code == 404
 
-    # Clearing finished jobs clears only one's own, except for the primary account.
+    # An account given "all_work" sees everyone's too, with who made each...
+    from agentic_editor.db import Setting
+
+    with env.sessions() as db:
+        db.add(Setting(key="feature:all_work", value=json.dumps(["arham"])))
+        db.commit()
+    seen = {j["id"]: j["owner"] for j in arham.get("/api/jobs").json()}
+    assert seen == {bosses: "admin", arhams: "arham", riyas: "riya"}
+    assert arham.get(f"/api/jobs/{riyas}").status_code == 200
+    assert sum(arham.get("/api/piles").json().values()) == 3
+    assert [f["name"] for f in arham.get("/api/pile-folders").json()] == ["Riya's"]
+    assert [j["id"] for j in riya.get("/api/jobs").json()] == [riyas]
+
+    # ...but clearing finished jobs clears only one's own, except for the primary account.
     assert arham.post("/api/jobs/clear").json()["deleted"] == 1
     assert {j["id"] for j in boss.get("/api/jobs").json()} >= {bosses, riyas}
 
