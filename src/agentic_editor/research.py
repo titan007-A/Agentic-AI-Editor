@@ -599,8 +599,9 @@ MADE_WITH_AI = re.compile(
 )
 ASKS_FOR_AI = re.compile(r"\b(?:ai|artificial intelligence)\b", re.IGNORECASE)
 AI_MADE = "made with AI"
-# A research for AI videos of babies (the owner's rule): on TikTok most of them are a few
-# seconds long, too little to edit, so the ones under AI_BABY_MIN seconds are left out.
+# A research for AI videos of babies (the owner's rule): on TikTok and YouTube most of them
+# are a few seconds long, too little to edit, so the ones under AI_BABY_MIN seconds are
+# left out. Instagram doesn't give a reel's length.
 ASKS_FOR_BABIES = re.compile(
     r"\b(?:bab(?:y|ies)|infants?|toddlers?|newborns?|bach?ch[aeo]\w*)\b", re.IGNORECASE
 )
@@ -691,11 +692,11 @@ def wants_ai_babies(wanted: str) -> bool:
 
 
 def too_short(reel: Reel) -> str:
-    """TOO_SHORT for a TikTok video under AI_BABY_MIN seconds, in a research for AI videos
-    of babies (see wants_ai_babies); "" for one long enough, on another site, or whose
-    length TikTok didn't give."""
+    """TOO_SHORT for a TikTok video or YouTube Short under AI_BABY_MIN seconds, in a
+    research for AI videos of babies (see wants_ai_babies); "" for one long enough, on
+    another site, or whose length isn't known."""
     short = reel.duration is not None and reel.duration < AI_BABY_MIN
-    return TOO_SHORT if reel.on_tiktok and short else ""
+    return TOO_SHORT if (reel.on_tiktok or reel.youtube) and short else ""
 
 
 def instagram_share(picked: list[Reel], share: float = 0.1) -> tuple[list[Reel], int]:
