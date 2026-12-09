@@ -982,9 +982,12 @@ def create_app(
         return account.role == accounts.ADMIN or owner_id == account.id
 
     def sees_every_render(account: Account, session: Session) -> bool:
-        """Only the primary account sees everyone's renders (jobs, videos, piles, feeds);
-        everyone else, the other admins too, sees their own."""
-        return accounts.is_primary(session, account)
+        """The primary account sees everyone's renders (jobs, videos, piles, feeds, parts),
+        and so does an account given "all_work"; everyone else, the other admins too,
+        sees their own."""
+        return accounts.is_primary(session, account) or features.enabled(
+            account, "all_work", session
+        )
 
     def renders_of(account: Account, owner_id: str | None, session: Session) -> bool:
         """Whether `account` may see a render of `owner_id`'s (None: from before accounts,
@@ -1583,10 +1586,15 @@ def create_app(
     @app.get("/api/parts")
     def list_parts(account: User, session: DB) -> list[JobView]:
         """The account's own jobs that cut a video into parts, newest first: the tab's, and
-        the ones made earlier with a parts preset of theirs."""
+        the ones made earlier with a parts preset of theirs. Who sees everyone's renders
+        sees everyone's here too, the earlier ones by the shipped parts preset's name."""
         parts_on(account, session)
         earlier = {name for name, preset in presets(account).items() if hidden(preset)}
-        query = select(Job).options(selectinload(Job.outputs)).where(Job.owner_id == account.id)
+        query = select(Job).options(selectinload(Job.outputs))
+        if sees_every_render(account, session):
+            earlier.add(PARTS_TAB)
+        else:
+            query = query.where(Job.owner_id == account.id)
         rows = [
             job
             for job in session.scalars(query.order_by(Job.created_at.desc()).limit(500))
@@ -2376,10 +2384,11 @@ def create_app(
 
     @app.post("/api/jobs/clear")
     def clear_jobs(account: User, session: DB) -> dict:
-        """Every finished job the account sees (the primary account: everyone's) with its
-        videos; ones still being edited stay."""
+        """Every finished job of the account's (the primary account: everyone's) with its
+        videos; ones still being edited stay. Seeing everyone's work ("all_work") doesn't
+        make this clear theirs."""
         query = select(Job).options(selectinload(Job.outputs))
-        if not sees_every_render(account, session):
+        if not accounts.is_primary(session, account):
             query = query.where(Job.owner_id == account.id)
         found = session.scalars(query.where(Job.status.in_(cleanup.FINISHED))).all()
         deleted, freed = cleanup.delete_jobs(session, found, settings.media_dir)

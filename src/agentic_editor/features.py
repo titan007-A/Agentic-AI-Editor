@@ -23,10 +23,12 @@ from agentic_editor.db import User as Account
 # story_posts: the Posts tab, story carousels about singers (carousel.py).
 # video_limits: on the People page, how many videos each person may make a day (limits.py).
 # parts_tab: the Parts tab, one long video cut into consecutive parts (parts.py).
+# all_work: seeing everyone's renders (jobs, videos, piles, feeds, parts), as the primary
+# account does, each with who made it.
 FEATURES = (
     "trial_reel", "fun", "niche_finder", "trim_choice", "youtube_songs", "dm_queue",
     "animation_studio", "kick_clipper", "channel_autopilot", "video_limits",
-    "story_posts", "parts_tab",
+    "story_posts", "parts_tab", "all_work",
 )  # fmt: skip
 DEFAULT_USERS = ("siddhant",)
 # Features first tried by other accounts than DEFAULT_USERS.
@@ -46,6 +48,8 @@ DEFAULTS = {
     # Everyone: the tab is where parts are made now that the parts preset is out of the
     # lists (presets.hidden), and the admins and the employees given it all had that preset.
     "parts_tab": (EVERYONE,),
+    # The owner asked for prajjwal to see what everyone makes; the primary account always does.
+    "all_work": ("prajjwal",),
 }
 
 
