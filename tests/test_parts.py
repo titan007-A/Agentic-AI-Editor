@@ -13,14 +13,17 @@ from agentic_editor.backends import Backends
 from agentic_editor.db import Job, Output, make_sessionmaker
 from agentic_editor.edl import EDL, Clip
 from agentic_editor.presets import Parts, Preset, load_preset
+from agentic_editor.render import compose, preview
 from agentic_editor.render import parts as part_render
-from agentic_editor.render import preview
+from agentic_editor.render.video import picture_rect
 from agentic_editor.settings import ROOT, Settings, get_settings
 from agentic_editor.transcript import Word
 from tests.conftest import words_from
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+# The wide preset parts were made with at first; still shipped for the jobs made with it.
 SHIPPED = ROOT / "presets" / "story-parts-16x9.yaml"
+VERTICAL = ROOT / "presets" / "story-parts-9x16.yaml"  # what the Parts tab makes now
 
 
 def talk(duration: float, step: float = 0.5) -> list[Word]:
@@ -355,3 +358,234 @@ def test_a_jobs_parts_have_their_captions_at_once_and_again_when_asked(tmp_path,
     jobs.run_caption(second, Session, settings, router=object())
     with Session() as db:
         assert db.get(Output, second).caption == "Part 2"
+
+
+# Part 1 as a trial, then the rest (jobs.TRIAL): what the pipeline is asked for.
+
+
+def test_a_part_line_can_ask_for_a_part_and_every_one_after_it():
+    assert pipeline.parts_asked("part: 2+") == (2, True, None)
+    assert pipeline.parts_asked("warm\npart: 1\nPart: 2+ ") == (2, True, "warm")
+    assert pipeline.parts_asked("part: 2+\npart: 3") == (3, False, None)
+    assert pipeline.parts_asked("parts 2+") == (None, False, "parts 2+")
+    assert pipeline.parts_asked(None) == (None, False, None)
+    assert pipeline.part_from_notes("part: 2+\nwarm") == (2, "warm")
+
+
+@needs_ffmpeg
+def test_the_trial_part_then_the_rest_are_the_parts_one_run_would_make(
+    long_video, tmp_path, monkeypatch
+):
+    whole = make(long_video, tmp_path, run="whole")
+    said = []
+    (first,) = make(long_video, tmp_path, "part: 1", "job", said).outputs
+    # Numbered and cut within the whole video, though only this part exists yet.
+    assert (first.edl.part, first.edl.parts) == (1, 3) and ("parts", "1") in said
+    assert first.edl.title == "A story - Part 1" and first.caption == "Part 1"
+    folder = first.path.parent
+    assert sorted(f.name for f in folder.glob("*.mp4")) == ["story-part-01.mp4"]
+    made_at = first.path.stat().st_mtime_ns
+
+    # The rest, later: the plan kept with the job is used, also once the video's cache
+    # is gone, so nothing is heard or planned a second time.
+    for cache in (tmp_path / "cache").glob("parts-v2-*.json"):
+        cache.unlink()
+    monkeypatch.setattr(pipeline, "part_cuts", lambda *a, **k: pytest.fail("planned again"))
+    said = []
+    rest = make(long_video, tmp_path, "part: 2+", "job", said).outputs
+    assert [(o.edl.part, o.edl.parts) for o in rest] == [(2, 3), (3, 3)] and ("parts", "2") in said
+    assert rest[-1].edl.title == "A story - Last Episode"
+    assert [o.caption for o in rest] == ["Part 2", "Part 3"]
+    # In the trial part's folder, which was not made again.
+    assert {o.path.parent for o in rest} == {folder}
+    assert first.path.stat().st_mtime_ns == made_at
+    both = [first, *rest]
+    assert [o.edl.clips[0] for o in both] == [o.edl.clips[0] for o in whole.outputs]
+    assert sum(frames(o.path) for o in both) == frames(long_video.path) == 3000
+    with pytest.raises(ValueError, match="no part 4"):
+        make(long_video, tmp_path, "part: 4+", "job")
+
+
+# Vertical parts: the whole picture in a 9:16 frame, nothing cropped or stretched.
+
+
+def test_the_tab_makes_vertical_parts_and_the_wide_preset_still_loads():
+    tall, wide = load_preset(VERTICAL), load_preset(SHIPPED)
+    assert (tall.size, tall.aspect_ratio, tall.framing.mode) == ((1080, 1920), "9:16", "none")
+    assert (wide.size, wide.aspect_ratio) == ((1920, 1080), "16:9")
+    assert tall.parts.enabled and wide.parts.enabled
+    assert (tall.parts.shortest, tall.parts.longest) == (wide.parts.shortest, wide.parts.longest)
+
+
+OUTLINE = 4  # px the letters' outline and the rounding of their ink may add
+
+
+def named(preset: Preset, **parts) -> Preset:
+    return preset.model_copy(update={"parts": preset.parts.model_copy(update=parts)})
+
+
+def inked(tmp_path, preset, picture, number=1, total=6):
+    """The overlay's text as placed, and the rows and columns its ink covers."""
+    layer, placed = part_render.overlay(
+        preset, number, total, get_settings(), tmp_path / "layer.png", rows=picture
+    )
+    with Image.open(layer) as drawn:
+        assert drawn.size == preset.size
+        return placed, drawn.getbbox()
+
+
+@pytest.mark.parametrize("source", [(1920, 1080), (1440, 1080), (1080, 1080), (1080, 1350)])
+def test_the_label_and_the_page_name_sit_above_a_picture_that_leaves_room(tmp_path, source):
+    preset = named(load_preset(VERTICAL), page_name="@mypage")
+    top, bottom = part_render.picture_rows(preset, source)
+    assert bottom - top == round(1080 * source[1] / source[0] / 2) * 2
+    placed, (left, above, right, below) = inked(tmp_path, preset, (top, bottom))
+    assert [p.lines for p in placed] == [["@mypage"], ["Part 1"]]
+    # On the free rows right above the picture, not on it, and clear of what Instagram
+    # draws over a reel's top; the label at the left, the page's name at the right.
+    assert above >= compose.SAFE_TOP - OUTLINE and below <= top - part_render.GAP + OUTLINE
+    assert top - below < 40 and left < 60 and right > 1020
+    # At the bottom instead: right under the picture, clear of the reel's own caption;
+    # where only Instagram's caption has room there, above the picture after all.
+    under = named(preset, position="bottom", page_name="")
+    _, (_, above, _, below) = inked(tmp_path, under, (top, bottom), 6)
+    if bottom + 70 < 1920 - compose.SAFE_BOTTOM:
+        assert bottom + part_render.GAP - OUTLINE <= above and above - bottom < 40
+        assert below <= 1920 - compose.SAFE_BOTTOM
+    else:
+        assert source == (1080, 1350)
+        assert above >= compose.SAFE_TOP - OUTLINE and below <= top - part_render.GAP + OUTLINE
+
+
+@pytest.mark.parametrize("source", [(1080, 1920), (1080, 2340), (1080, 1700)])
+def test_on_a_picture_that_fills_the_frame_they_go_on_it_where_they_can_be_read(tmp_path, source):
+    preset = named(load_preset(VERTICAL), page_name="@mypage")
+    rows = part_render.picture_rows(preset, source)
+    # No room above that isn't under Instagram's own header: on the picture, below it.
+    _, (left, above, right, below) = inked(tmp_path, preset, rows)
+    assert compose.SAFE_TOP - OUTLINE <= above < below < compose.SAFE_TOP + 80
+    assert left < 60 and right > 1020
+    under = named(preset, position="bottom", page_name="")
+    _, (_, above, _, below) = inked(tmp_path, under, rows)
+    assert below <= 1920 - compose.SAFE_BOTTOM and above > 1920 - compose.SAFE_BOTTOM - 120
+
+
+def test_the_wide_presets_label_stays_in_the_corner_it_was_in(tmp_path):
+    preset = named(load_preset(SHIPPED), page_name="My Page")
+    before, box = inked(tmp_path, preset, None)
+    after, same = inked(tmp_path, preset, part_render.picture_rows(preset, (1920, 1080)))
+    assert box == same and [p.top for p in before] == [p.top for p in after]
+    assert box[0] < 60 and box[3] < 100 and box[2] > 1850
+
+
+def test_the_vertical_preview_puts_the_label_where_a_render_does(tmp_path):
+    preset = load_preset(VERTICAL)
+    shown = named(preset, page_name="@mypage")
+    settings = get_settings()
+    for shape, source in (("16:9", (1920, 1080)), ("4:3", (1440, 1080)), ("9:16", (1080, 1920))):
+        bare = named(preset, label="", last_label="")
+        plain, _ = preview.render_checked(bare, settings, shape)
+        drawn, notes = preview.render_checked(shown, settings, shape)
+        assert notes == []
+        (tmp_path / "a.jpg").write_bytes(plain)
+        (tmp_path / "b.jpg").write_bytes(drawn)
+        with Image.open(tmp_path / "a.jpg") as a, Image.open(tmp_path / "b.jpg") as b:
+            assert a.size == (1080, 1920)
+            changed = ImageChops.difference(a, b).point(lambda v: 255 if v > 60 else 0).getbbox()
+        _, box = inked(tmp_path, shown, part_render.picture_rows(preset, source))
+        assert all(abs(one - other) <= 6 for one, other in zip(changed, box, strict=True)), shape
+
+
+MARK = 40  # px: the squares in the corners of the test picture
+CORNERS = {  # where each square is, and the colour only it has
+    "red": (0, 0),
+    "lime": (1, 0),
+    "blue": (0, 1),
+    "yellow": (1, 1),
+}
+
+
+def marked_clip(path: Path, width: int, height: int) -> download.Source:
+    """A short grey clip with a square of its own colour in each corner, and no sound."""
+    boxes = ",".join(
+        f"drawbox=x={'iw-' + str(MARK) if right else 0}:y={'ih-' + str(MARK) if low else 0}"
+        f":w={MARK}:h={MARK}:color={colour}:t=fill"
+        for colour, (right, low) in CORNERS.items()
+    )
+    subprocess.run(
+        [get_settings().ffmpeg_bin, "-v", "error", "-y", "-f", "lavfi", "-i",
+         f"color=c=0x808080:s={width}x{height}:r=15:d=1.2,{boxes}", "-c:v", "libx264",
+         "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(path)],
+        check=True,
+    )  # fmt: skip
+    return download.Source(path=path, title="Marked", url=None)
+
+
+def box_of(image: Image.Image, colour: str) -> tuple[int, int, int, int]:
+    """Where a corner's colour is in the frame."""
+    r, g, b = image.split()
+    high, low = (
+        (lambda c: c.point(lambda v: 255 if v > 170 else 0)),
+        (lambda c: c.point(lambda v: 255 if v < 90 else 0)),
+    )
+    wanted = {
+        "red": (high(r), low(g), low(b)),
+        "lime": (low(r), high(g), low(b)),
+        "blue": (low(r), low(g), high(b)),
+        "yellow": (high(r), high(g), low(b)),
+    }[colour]
+    mask = ImageChops.multiply(ImageChops.multiply(wanted[0], wanted[1]), wanted[2])
+    return mask.getbbox()
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(("width", "height"), [(320, 180), (320, 240)])
+def test_a_wide_video_comes_out_vertical_whole_and_unstretched(tmp_path, width, height):
+    source = marked_clip(tmp_path / "marked.mp4", width, height)
+    preset = named(load_preset(VERTICAL), page_name="@mypage")
+    settings = Settings(media_dir=tmp_path / "media")
+    (tmp_path / "cache").mkdir()
+    result = pipeline.edit(
+        source, tmp_path / "cache", [preset], settings, Backends("cpu", "cpu", "x264", "h264"),
+        None, lambda *a: None, "run1",
+    )  # fmt: skip
+    (part,) = result.outputs
+    assert not result.failures and (part.edl.part, part.edl.parts) == (1, 1)
+    size = subprocess.run(
+        [get_settings().ffprobe_bin, "-v", "error", "-select_streams", "v", "-show_entries",
+         "stream=width,height", "-of", "csv=p=0", str(part.path)],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()  # fmt: skip
+    assert size == "1080,1920"
+    still = tmp_path / "still.png"
+    subprocess.run(
+        [get_settings().ffmpeg_bin, "-v", "error", "-y", "-ss", "0.5", "-i", str(part.path),
+         "-frames:v", "1", str(still)],
+        check=True,
+    )  # fmt: skip
+    with Image.open(still) as opened:
+        frame = opened.convert("RGB")
+    # Where the whole picture goes at its own shape: the frame's width, in the middle.
+    tall = round(1080 * height / width)
+    x0, y0, x1, y1 = picture_rect((width, height), (1080, 1920))
+    assert (x0, x1) == (0, 1080) and abs((y1 - y0) - tall) <= 2 and abs(y0 - (1920 - tall) / 2) <= 1
+    side = MARK * 1080 / width  # a corner square, scaled as the picture is
+    near = 4
+    for colour, (right, low) in CORNERS.items():
+        found = box_of(frame, colour)
+        assert found is not None, f"the {colour} corner was cut off"
+        left, top, far, bottom = found
+        # Each corner's square is whole, in its corner of the picture: nothing is cropped.
+        assert abs(left - (x1 - side if right else x0)) <= near, colour
+        assert abs(top - (y1 - side if low else y0)) <= near, colour
+        # And still a square, of the size the one scale gives: nothing is stretched.
+        assert abs((far - left) - side) <= near and abs((bottom - top) - side) <= near, colour
+    # The rest of the frame is the background, but for the label and the page's name,
+    # which are above the picture and not on it.
+    grey = frame.convert("L")
+    assert grey.crop((0, y1 + 2, 1080, 1920)).getextrema()[1] < 40
+    assert grey.crop((0, 0, 1080, compose.SAFE_TOP)).getextrema()[1] < 40
+    words = grey.crop((0, compose.SAFE_TOP, 1080, y0 - 2)).point(lambda v: 255 if v > 200 else 0)
+    assert words.getbbox() is not None  # "Part 1" and "@mypage"
+    inside = grey.crop((x0 + 4, y0 + 4, x1 - 4, y1 - 4)).point(lambda v: 255 if v > 245 else 0)
+    assert inside.getbbox() is None  # no white lettering over the picture

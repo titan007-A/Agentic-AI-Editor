@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, RedirectResponse, Response, Streamin
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field, ValidationError, model_validator
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -108,6 +108,7 @@ from agentic_editor.presets import (
     PARTS_CHOICES,
     PARTS_TAB,
     PARTS_TAB_LABEL,
+    PARTS_TABS,
     Preset,
     hidden,
     load_presets,
@@ -740,6 +741,11 @@ class JobView(BaseModel):
     trim: bool = True
     # What was chosen on the Parts tab, for a job started there (Job.parts); else None.
     parts: dict | None = None
+    # For a job of the Parts tab made part 1 first (Job.parts_phase): "trial" until
+    # Produce more asks for the others, then "rest". None: every part at once.
+    parts_phase: str | None = None
+    # How many parts are planned and wait for Produce more (jobs.parts_waiting); 0: none.
+    parts_waiting: int = 0
     outputs: list[OutputView] = []
     # Presets that couldn't name the song: the job page asks for it, then regenerates.
     unnamed: list[str] = []
@@ -807,6 +813,8 @@ def job_view(
         created_at=job.created_at,
         trim=job.trim,
         parts=job.parts,
+        parts_phase=job.parts_phase,
+        parts_waiting=jobs.parts_waiting(job),
         outputs=outputs,
         owner=owner,
         unnamed=UNNAMED.findall(job.error or ""),
@@ -924,6 +932,7 @@ def create_app(
         consumer = None
         if start_worker:
             await asyncio.to_thread(jobs.recover, make_session)
+            await asyncio.to_thread(jobs.settle_parts, make_session)
             consumer = jobs.huey.create_consumer(
                 workers=settings.max_concurrent_jobs,
                 worker_type="thread",
@@ -1034,7 +1043,7 @@ def create_app(
         (`listed`) worked out once, so a long one doesn't look each owner up again."""
         shown = preset_labels(job.owner_id, session, labels)
         if job.parts is not None:  # the tab's name, not that of a preset they may have
-            shown = {**shown, PARTS_TAB: PARTS_TAB_LABEL}
+            shown = {**shown, **dict.fromkeys(PARTS_TABS, PARTS_TAB_LABEL)}
         left = None
         if job.status in ("queued", "running"):
             if etas is None:
@@ -1373,7 +1382,8 @@ def create_app(
         if name not in presets(target):
             raise HTTPException(404, "no such preset")
         folder = presets_dir(target)
-        if (folder / f"{name}.yaml").resolve() == parts_base().resolve():
+        # The tab's own and the one its earlier jobs were made with (a part made again).
+        if (folder / f"{name}.yaml").resolve() in {parts_base(n).resolve() for n in PARTS_TABS}:
             raise HTTPException(409, "the Parts tab makes its videos with this preset")
         (folder / f"{name}.yaml").unlink()
         # Its Buffer channels go with it, for everyone who had it (admins share one folder).
@@ -1557,7 +1567,9 @@ def create_app(
     @app.post("/api/parts")
     def create_parts(body: PartsRequest, account: User, session: DB) -> list[JobView]:
         """Each video as consecutive parts: a job like any other, made with the shipped
-        parts preset and the tab's choices (Job.parts) instead of a preset of the person's."""
+        parts preset and the tab's choices (Job.parts) instead of a preset of the person's.
+        The cuts are planned for the whole video, but only part 1 is made, as a trial; the
+        others wait for Produce more (more_parts)."""
         parts_on(account, session)
         asked = body.model_dump(exclude={"sources"}, exclude_none=True)
         try:
@@ -1577,6 +1589,7 @@ def create_app(
                 title=source if source.startswith("http") else "",
                 presets=[PARTS_TAB],
                 parts=chosen,
+                parts_phase=jobs.TRIAL,
                 owner_id=account.id,
             )
             for source in sources
@@ -1592,7 +1605,7 @@ def create_app(
         earlier = {name for name, preset in presets(account).items() if hidden(preset)}
         query = select(Job).options(selectinload(Job.outputs))
         if sees_every_render(account, session):
-            earlier.add(PARTS_TAB)
+            earlier.update(PARTS_TABS)
         else:
             query = query.where(Job.owner_id == account.id)
         rows = [
@@ -1610,6 +1623,36 @@ def create_app(
                  listed=listed)
             for j in rows
         ]  # fmt: skip
+
+    @app.post("/api/parts/{job_id}/more")
+    def more_parts(job_id: str, account: User, session: DB) -> JobView:
+        """Produce more: every part after the trial one, made by the same job, into the
+        same folder, cut where the trial planned them. Asked twice, the second is refused."""
+        parts_on(account, session)
+        job = find_job(job_id, session, account)
+        if job.parts_phase == jobs.REST:
+            raise HTTPException(409, "the other parts are already made or being made")
+        if job.parts_phase != jobs.TRIAL or job.status != "done":
+            raise HTTPException(409, "only a video whose trial part is ready has more to make")
+        left = jobs.parts_waiting(job)
+        if not left:
+            raise HTTPException(409, "this video is one part; there are no more to make")
+        # Only the first of two requests at once finds it still a trial.
+        taken = session.execute(
+            update(Job)
+            .where(Job.id == job.id, Job.parts_phase == jobs.TRIAL, Job.status == "done")
+            .values(parts_phase=jobs.REST, status="queued", stage="queued", progress=0.0,
+                    error=None, started_at=None)
+        ).rowcount  # fmt: skip
+        if not taken:
+            session.rollback()
+            raise HTTPException(409, "the other parts are already made or being made")
+        message = f"making the other {left} part{'s' if left != 1 else ''}"
+        session.add(Event(job_id=job.id, stage="queued", message=message, progress=0.0))
+        session.commit()
+        session.refresh(job)
+        jobs.process(job.id)
+        return view(job, account, session)
 
     def draft_view(draft: StyleDraft) -> StyleDraftView:
         return StyleDraftView(**{k: getattr(draft, k) for k in StyleDraftView.model_fields})
@@ -2409,13 +2452,16 @@ def create_app(
         # The job's owner's presets: an admin regenerating an employee's job uses theirs.
         owner = session.get(Account, job.owner_id) if job.owner_id else None
         # A job from the Parts tab is made again with what was chosen there.
-        from_tab = job.parts is not None and body.preset == PARTS_TAB
+        from_tab = job.parts is not None and body.preset in PARTS_TABS
         if body.preset not in presets(owner) and not from_tab:
             raise HTTPException(422, f"unknown preset {body.preset}")
         within_limit(owner, session)
         # The new notes say what should change; the earlier instruction still stands.
         part = f"part: {body.part}" if body.part else None
         notes = "\n".join(n.strip() for n in (job.notes, part, body.notes) if n and n.strip())
+        # The tab's whole video again starts with a trial part, as a new one does; one
+        # part again is only that part.
+        whole = jobs.pipeline.part_from_notes(notes)[0] is None
         new = enqueue(
             session,
             source=job.source,
@@ -2424,6 +2470,7 @@ def create_app(
             notes=notes or None,
             trim=job.trim,
             parts=job.parts if from_tab else None,
+            parts_phase=jobs.TRIAL if from_tab and whole else None,
             parent_id=job.id,
             owner_id=job.owner_id,
         )

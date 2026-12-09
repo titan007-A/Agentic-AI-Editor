@@ -456,7 +456,8 @@ class Parts(Strict):
     # The last part's label instead; empty: numbered like the rest.
     last_label: str = Field(default="Last Episode", max_length=60)
     caption: str = Field(default="Part {part}", max_length=2000, description="the post's")
-    # Your page's name, top right of every frame; empty: none.
+    # Your page's name on every frame, on the right above the picture (over its top right
+    # corner when the picture fills the frame); empty: none.
     page_name: str = Field(default="", max_length=60)
     font: FontName = "Inter-SemiBold"
     size: int = Field(default=40, ge=8, le=300, description="the label's")
@@ -464,7 +465,8 @@ class Parts(Strict):
     color: Color = "#FFFFFF"
     outline: float = Field(default=2, ge=0, le=20)
     outline_color: Color = "#000000"
-    # Top left keeps clear of the subtitles a video carries at its bottom.
+    # Top left keeps clear of the subtitles a video carries at its bottom. Either way the
+    # label goes beside the picture, not on it, where the frame has room (render/parts.py).
     position: Literal["top-left", "bottom"] = "top-left"
     offset: int = Field(default=52, ge=0, le=4000, description="px from the bottom to the label")
     margin: int = Field(default=28, ge=0, le=2000, description="px round the corner texts")
@@ -702,22 +704,28 @@ def save_preset(preset: Preset, directory: Path) -> Path:
 
 # The Parts tab makes its jobs with this shipped preset, the tab's choices laid over its
 # parts settings: the person there chooses no preset.
-PARTS_TAB = "story-parts-16x9"
+PARTS_TAB = "story-parts-9x16"
+# The tab's preset before parts came out vertical (owner, 2026-12-09: every output 9:16).
+# Still shipped: the tab's earlier jobs and people's copies of it are made with it, as wide
+# as they were, so a part made again matches the parts beside it.
+PARTS_TAB_BEFORE = ("story-parts-16x9",)
+PARTS_TABS = (PARTS_TAB, *PARTS_TAB_BEFORE)
 PARTS_TAB_LABEL = "Parts"
 # What the tab lets a person choose; the rest (font, size, colours) is the shipped preset's.
 PARTS_CHOICES = ("shortest", "longest", "label", "last_label", "position", "page_name")
 
 
-def parts_base() -> Path:
+def parts_base(name: str = PARTS_TAB) -> Path:
     from agentic_editor.settings import ROOT
 
-    return ROOT / "presets" / f"{PARTS_TAB}.yaml"
+    return ROOT / "presets" / f"{name}.yaml"
 
 
-def parts_tab(choices: dict | None = None) -> Preset:
+def parts_tab(choices: dict | None = None, name: str = PARTS_TAB) -> Preset:
     """The preset a job started on the Parts tab is made with (Job.parts holds its
-    `choices`), checked as any preset's parts are."""
-    base = load_preset(parts_base())
+    `choices`), checked as any preset's parts are. `name`: the tab's preset when the job
+    was started, for a job from before it changed (PARTS_TAB_BEFORE)."""
+    base = load_preset(parts_base(name))
     chosen = {k: v for k, v in (choices or {}).items() if k in PARTS_CHOICES}
     spec = Parts.model_validate({**base.parts.model_dump(), **chosen, "enabled": True})
     return base.model_copy(update={"label": PARTS_TAB_LABEL, "parts": spec})

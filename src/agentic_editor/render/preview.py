@@ -445,12 +445,9 @@ def _part_preview(preset: Preset, settings: Settings, shape: Shape) -> tuple[byt
     the very overlay a render lays over it."""
     frame, source = preset.size, SHAPES[shape]
     image = Image.new("RGB", frame, preset.framing.background)
-    scale = min(frame[0] / source[0], frame[1] / source[1])
-    size = (round(source[0] * scale / 2) * 2, round(source[1] * scale / 2) * 2)
-    image.paste(
-        stand_in(source).resize(size, Image.Resampling.LANCZOS),
-        ((frame[0] - size[0]) // 2, (frame[1] - size[1]) // 2),
-    )
+    # Where a render's band_fit puts it, so the label lands beside it here as it does there.
+    x0, y0, x1, y1 = picture_cut(source, frame, preset.framing.picture_width).rect
+    image.paste(stand_in(source).resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS), (x0, y0))
     notes: list[str] = []
     # Sample words for the preset's own fields; the part's number and the label are real.
     shown = preset.model_copy(
@@ -462,7 +459,7 @@ def _part_preview(preset: Preset, settings: Settings, shape: Shape) -> tuple[byt
     )
     with tempfile.TemporaryDirectory() as folder:
         png, placed = part_render.overlay(
-            shown, 1, 6, settings, Path(folder) / "part.png", "channel", notes
+            shown, 1, 6, settings, Path(folder) / "part.png", "channel", notes, (y0, y1)
         )
         _lay(image, png)
     for i, a in enumerate(placed):

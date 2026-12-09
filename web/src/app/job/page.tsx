@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { JobStatus, jobLabel, needsName } from "@/components/job-status";
 import { NameSongForm } from "@/components/name-song-form";
 import { OutputCard } from "@/components/output-card";
+import { ProduceMore } from "@/components/produce-more";
 import { RetryButton } from "@/components/retry-button";
 import { BlockButton, SongNoticeCard } from "@/components/song-notice";
 import { Button } from "@/components/ui/button";
@@ -219,6 +220,8 @@ function JobDetail() {
           </Card>
         )
       )}
+
+      <ProduceMore job={job} onStarted={setLoaded} />
 
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         {job.outputs.map((output) => (

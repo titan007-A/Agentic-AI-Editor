@@ -1041,12 +1041,12 @@ def edit(
     outputs: list[Output] = []
     failures: list[str] = []
     errors: list[Exception] = []
-    only_part, rest_notes = part_from_notes(notes)
+    only_part, onward, rest_notes = parts_asked(notes)
     for preset in alone:
         try:
             if preset.parts.enabled:
                 made = in_parts(source, work_dir, preset, out_dir, settings, backends,
-                                rest_notes, only_part, progress)  # fmt: skip
+                                rest_notes, only_part, progress, onward)  # fmt: skip
                 outputs += made.outputs
                 failures += made.failures
                 errors += [RuntimeError(f) for f in made.failures]
@@ -1214,17 +1214,27 @@ def upscaled(
     return Output(preset.name, dest, edl, "upscale", thumbnail)
 
 
-PART_LINE = re.compile(r"^\s*part\s*:\s*(\d+)\s*$", re.I | re.M)
+PART_LINE = re.compile(r"^\s*part\s*:\s*(\d+)(\+?)\s*$", re.I | re.M)
+
+
+def parts_asked(notes: str | None) -> tuple[int | None, bool, str | None]:
+    """The part a "part: 3" line in the notes asks for (the last such line wins), whether
+    every part after it is asked for too ("part: 2+": the rest of a video whose first part
+    was made as a trial, jobs.TRIAL), and the notes without those lines."""
+    if not notes:
+        return None, False, notes
+    found = PART_LINE.findall(notes)
+    rest = PART_LINE.sub("", notes).strip() or None
+    if not found:
+        return None, False, rest
+    number, onward = found[-1]
+    return int(number), bool(onward), rest
 
 
 def part_from_notes(notes: str | None) -> tuple[int | None, str | None]:
-    """The one part a "part: 3" line in the notes asks for (the last such line wins), and
-    the notes without those lines."""
-    if not notes:
-        return None, notes
-    found = PART_LINE.findall(notes)
-    rest = PART_LINE.sub("", notes).strip() or None
-    return (int(found[-1]) if found else None), rest
+    """The one part the notes ask for, and the notes without the lines that say so."""
+    number, _, rest = parts_asked(notes)
+    return number, rest
 
 
 def part_cuts(
@@ -1282,9 +1292,13 @@ def in_parts(
     notes: str | None,
     only: int | None,
     progress: Progress,
+    onward: bool = False,
 ) -> Result:
-    """The whole video as consecutive parts (presets.Parts), or just part `only` of them.
-    A part that can't be made doesn't lose the others."""
+    """The whole video as consecutive parts (presets.Parts), or just part `only` of them,
+    or with `onward` that part and every one after it. A part that can't be made doesn't
+    lose the others. The cuts are planned for the whole video whichever parts are made,
+    and kept in the run's folder: parts made in it later (the rest, after a trial of the
+    first) start and end where these were planned to, also once the video's cache is gone."""
     progress("analyze", f"analyzing {source.title}")
     info = ffmpeg.probe(source.path)
     texts, notes = names.texts_from_notes(notes)
@@ -1292,17 +1306,26 @@ def in_parts(
     ignored = []
     if notes and notes.strip():
         ignored = ["instructions aren't applied to parts; change the preset's settings instead"]
-    cuts = part_cuts(source, work_dir, preset, info.duration, info.has_audio, settings,
-                     backends, progress)  # fmt: skip
+
+    def planned() -> list[dict]:
+        found = part_cuts(source, work_dir, preset, info.duration, info.has_audio, settings,
+                          backends, progress)  # fmt: skip
+        return [asdict(c) for c in found]
+
+    kept = f"{preset.name}-cuts-{preset.parts.shortest}-{preset.parts.longest}.json"
+    cuts = [parts.Boundary(**c) for c in cached(out_dir / kept, planned)]
     fps = info.fps or preset.fps
     # On the source's own frames, so no frame is shown in two parts or in neither.
     edges = [0.0, *(round(c.time * fps) / fps for c in cuts), info.duration]
     total = len(edges) - 1
     if only is not None and not 1 <= only <= total:
         raise ValueError(f"there is no part {only}: this video makes {total} part(s)")
-    wanted = [only] if only else list(range(1, total + 1))
+    wanted = list(range(1, total + 1))
+    if only:
+        wanted = wanted[only - 1 :] if onward else [only]
     progress("parts", str(len(wanted)))
     channel = names.channel_of(source.url, source.uploader)
+    picture = part_render.picture_rows(preset, (info.width, info.height))
     work = out_dir / f"{preset.name}-work"
     work.mkdir(parents=True, exist_ok=True)
     outputs: list[Output] = []
@@ -1325,7 +1348,13 @@ def in_parts(
             try:
                 progress("render", f"rendering part {number} of {total}")
                 layer, _ = part_render.overlay(
-                    preset, number, total, settings, work / f"{name}.png", channel
+                    preset,
+                    number,
+                    total,
+                    settings,
+                    work / f"{name}.png",
+                    channel,
+                    rows=picture,
                 )
                 with slots.encoding(progress=progress):
                     part_render.render(source.path, sound, layer, dest, preset, backends,

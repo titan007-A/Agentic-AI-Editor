@@ -94,3 +94,76 @@ export function keptForm(stored) {
   }
   return form;
 }
+
+/**
+ * What a video whose first part was made as a trial says about the parts still to make.
+ * @param {number} waiting
+ */
+export function waitingText(waiting) {
+  const more = waiting === 1 ? "1 more part is" : `${waiting} more parts are`;
+  return `Trial ready: part 1 is made. ${more} planned and waiting.`;
+}
+
+/**
+ * The shape a part's player opens in, before its thumbnail says: parts are vertical;
+ * the ones made with the tab's earlier preset (and people's copies of it) were wide.
+ * @param {string} preset
+ */
+export function partShape(preset) {
+  return preset.endsWith("-16x9") ? "16 / 9" : "9 / 16";
+}
+
+/**
+ * @typedef {{ id: number, preset: string, edl: { part?: number | null, parts?: number | null } }} PartOutput
+ * @typedef {{
+ *   id: string,
+ *   parent_id: string | null,
+ *   outputs: PartOutput[],
+ * }} PartsJob
+ */
+
+/**
+ * One folder per video: the job that cut it and, with it, the jobs that made one of its
+ * parts again (their parent is in the folder), wherever the list has them. Folders come
+ * in the list's order (the newest job first). A folder's parts are in order, one of each
+ * number: of a part made again, the newest. `planned` is how many parts the video has.
+ * @template {PartsJob} J
+ * @param {J[]} jobs
+ * @returns {{ video: J, again: J[], parts: { output: J["outputs"][number], job: J }[], planned: number }[]}
+ */
+export function videoFolders(jobs) {
+  const known = new Map(jobs.map((job) => [job.id, job]));
+  /** @param {J} job */
+  const videoOf = (job) => {
+    let at = job;
+    for (let steps = 0; steps < 50; steps += 1) {
+      const parent = at.parent_id ? known.get(at.parent_id) : undefined;
+      if (!parent) break;
+      at = parent;
+    }
+    return at;
+  };
+  /** @type {Map<string, { video: J, again: J[] }>} */
+  const folders = new Map();
+  for (const job of jobs) {
+    const video = videoOf(job);
+    const folder = folders.get(video.id) ?? { video, again: [] };
+    if (job !== video) folder.again.push(job);
+    folders.set(video.id, folder);
+  }
+  return [...folders.values()].map(({ video, again }) => {
+    /** @type {Map<number, { output: J["outputs"][number], job: J }>} */
+    const newest = new Map();
+    for (const job of [video, ...again]) {
+      for (const output of job.outputs) {
+        const part = output.edl.part;
+        if (!part) continue;
+        const found = newest.get(part);
+        if (!found || output.id > found.output.id) newest.set(part, { output, job });
+      }
+    }
+    const parts = [...newest.entries()].sort((a, b) => a[0] - b[0]).map(([, made]) => made);
+    const planned = Math.max(0, ...parts.map((p) => p.output.edl.parts ?? 0), parts.length);
+    return { video, again, parts, planned };
+  });
+}

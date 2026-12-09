@@ -1,12 +1,13 @@
 "use client";
 
-import { Download, Upload } from "lucide-react";
+import { Download, Folder, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { JobStatus, jobLabel } from "@/components/job-status";
 import { OutputVideo } from "@/components/output-video";
+import { ProduceMore } from "@/components/produce-more";
 import { RetryButton } from "@/components/retry-button";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -34,7 +35,9 @@ import {
   lengthProblem,
   partsChoices,
   PARTS_DEFAULTS,
+  partShape,
   type PartsForm,
+  videoFolders,
 } from "@/lib/parts-tab.mjs";
 import { keepIfSame } from "@/lib/poller.mjs";
 
@@ -86,7 +89,9 @@ function NewParts({ onCreated }: { onCreated: () => void }) {
     try {
       const jobs = await api.createParts(sources, partsChoices(form));
       toast.success(
-        jobs.length === 1 ? "Cutting it into parts" : `Cutting ${jobs.length} videos into parts`,
+        jobs.length === 1
+          ? "Making part 1 as a trial"
+          : `Making part 1 of ${jobs.length} videos as a trial`,
       );
       try {
         localStorage.setItem(KEY, JSON.stringify(form));
@@ -112,8 +117,10 @@ function NewParts({ onCreated }: { onCreated: () => void }) {
       <CardContent>
         <form onSubmit={submit} className="space-y-5">
           <p className="text-sm text-muted-foreground">
-            The whole video, in order, as 16:9 parts: each ends after a sentence, in a pause or at a
-            scene change. No preset to choose.
+            The whole video, in order, as vertical 9:16 parts with the whole picture in the frame,
+            nothing cropped or stretched: each ends after a sentence, in a pause or at a scene
+            change. Part 1 is made first, as a trial; Produce more then makes the others. No preset
+            to choose.
           </p>
           <div className="space-y-2">
             <Label htmlFor="parts-links">Video links (YouTube too), one per line</Label>
@@ -218,15 +225,17 @@ function NewParts({ onCreated }: { onCreated: () => void }) {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="top-left">top-left</SelectItem>
-                      <SelectItem value="bottom">bottom</SelectItem>
+                      <SelectItem value="top-left">above the picture, left</SelectItem>
+                      <SelectItem value="bottom">below the picture</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
               </div>
             )}
             <div className="space-y-1">
-              <Label htmlFor="parts-page">Page name, top right (empty: none)</Label>
+              <Label htmlFor="parts-page">
+                Page name, above the picture on the right (empty: none)
+              </Label>
               <Input
                 id="parts-page"
                 className="h-11 sm:max-w-sm"
@@ -252,8 +261,8 @@ function NewParts({ onCreated }: { onCreated: () => void }) {
             {uploads.pending
               ? "Waiting for the uploads..."
               : sources.length > 1
-                ? `Cut ${sources.length} videos into parts`
-                : "Cut into parts"}
+                ? `Cut ${sources.length} videos into parts (part 1 first)`
+                : "Cut into parts (part 1 first)"}
           </Button>
           {daily && left !== null && (
             <p className="text-sm text-muted-foreground" data-testid="daily-left">
@@ -268,17 +277,29 @@ function NewParts({ onCreated }: { onCreated: () => void }) {
   );
 }
 
-function PartsJob({ job, onChange }: { job: Job; onChange: () => void }) {
-  const parts = job.outputs.filter((o) => o.edl.part);
+/** One video's folder: the job that cut it, with the parts made again by later jobs, as
+ * one group named after the video. */
+function VideoFolder({
+  folder,
+  onChange,
+}: {
+  folder: ReturnType<typeof videoFolders<Job>>[number];
+  onChange: () => void;
+}) {
+  const { video: job, again, parts, planned } = folder;
   const left = timeLeft(job.eta_seconds, job.status === "queued");
+  const making = again.filter(going);
   return (
     <Card className="gap-3 px-4 py-3" data-testid="parts-job">
       <div className="flex items-start justify-between gap-3">
         <Link
           href={`/job/?id=${job.id}`}
-          className="min-w-0 text-sm font-medium break-words underline-offset-4 hover:underline"
+          className="flex min-w-0 items-start gap-2 text-sm font-medium break-words underline-offset-4 hover:underline"
         >
-          {jobLabel(job)}
+          <Folder className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span className="min-w-0" data-testid="parts-folder">
+            {jobLabel(job)}
+          </span>
         </Link>
         <JobStatus job={job} />
       </div>
@@ -289,40 +310,60 @@ function PartsJob({ job, onChange }: { job: Job; onChange: () => void }) {
           </span>
         )}
         {parts.length > 0 && (
-          <span>
-            {parts.length} part{parts.length === 1 ? "" : "s"}
+          <span data-testid="parts-count">
+            {parts.length < planned
+              ? `${parts.length} of ${planned} parts`
+              : `${parts.length} part${parts.length === 1 ? "" : "s"}`}
           </span>
         )}
         <span>{new Date(job.created_at + "Z").toLocaleString()}</span>
       </div>
       {going(job) && (
-        <div className="flex items-center gap-2">
-          <Progress value={job.progress * 100} className="h-1.5 flex-1" />
-          {left && (
-            <span className="shrink-0 text-xs text-muted-foreground" data-testid="eta">
-              {left}
-            </span>
+        <div className="space-y-1">
+          {job.parts_phase === "rest" && (
+            <p className="text-xs text-muted-foreground">Making the other parts</p>
           )}
+          <div className="flex items-center gap-2">
+            <Progress value={job.progress * 100} className="h-1.5 flex-1" />
+            {left && (
+              <span className="shrink-0 text-xs text-muted-foreground" data-testid="eta">
+                {left}
+              </span>
+            )}
+          </div>
         </div>
       )}
-      {job.error && (
-        <p className="text-sm break-words text-destructive">
-          {job.status === "failed" ? "Failed: " : "Not every part was made: "}
-          {job.error}
-        </p>
-      )}
+      {making.map((one) => (
+        <div key={one.id} className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span className="shrink-0">Making a part again</span>
+          <Progress value={one.progress * 100} className="h-1.5 flex-1" />
+        </div>
+      ))}
+      {[job, ...again]
+        .filter((one) => one.error)
+        .map((one) => (
+          <p key={one.id} className="text-sm break-words text-destructive">
+            {one.status === "failed" ? "Failed: " : "Not every part was made: "}
+            {one.error}
+          </p>
+        ))}
       {job.status === "failed" && (
         <RetryButton job={job} onRetried={onChange} className="self-start" />
       )}
+      <ProduceMore job={job} onStarted={onChange} />
       {parts.length > 0 && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {parts.map((output) => (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+          {parts.map(({ output, job: madeBy }) => (
             <div key={output.id} className="space-y-1" data-testid="part">
-              <OutputVideo output={output} shape="16 / 9" />
-              <div className="flex items-center justify-between gap-2">
+              <OutputVideo output={output} shape={partShape(output.preset)} />
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-sm">
                   <span className="font-semibold">Part {output.edl.part}</span>
-                  <span className="text-muted-foreground"> · {clock(output.duration)}</span>
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · {clock(output.duration)}
+                    {madeBy !== job && " · made again"}
+                  </span>
                 </span>
                 <Button variant="outline" size="sm" className="min-h-11 sm:min-h-0" asChild>
                   <a href={videoUrl(output, true)} aria-label={`Download part ${output.edl.part}`}>
@@ -376,12 +417,13 @@ export default function PartsPage() {
         <h2 className="font-hand text-3xl font-bold">Your videos in parts</h2>
         {loaded && jobs.length === 0 && (
           <p className="text-sm text-muted-foreground">
-            None yet. A video you cut into parts shows here, and on Jobs like any other.
+            None yet. A video you cut into parts shows here, its parts together in a folder of its
+            name, and on Jobs like any other.
           </p>
         )}
         <div className="space-y-3">
-          {jobs.map((job) => (
-            <PartsJob key={job.id} job={job} onChange={refresh} />
+          {videoFolders(jobs).map((folder) => (
+            <VideoFolder key={folder.video.id} folder={folder} onChange={refresh} />
           ))}
         </div>
       </section>

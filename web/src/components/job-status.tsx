@@ -28,6 +28,14 @@ export function JobStatus({ job }: { job: Job }) {
       </Badge>
     );
   }
+  // A video cut on the Parts tab: part 1 is made, the others wait for Produce more.
+  if (job.status === "done" && (job.parts_waiting ?? 0) > 0) {
+    return (
+      <Badge variant="outline" data-tone="ask">
+        trial ready
+      </Badge>
+    );
+  }
   const stage = job.stage === "wait" ? "waiting" : job.stage;
   const label = job.status === "running" ? stage : job.status;
   return <Badge variant={VARIANT[job.status]}>{label}</Badge>;
