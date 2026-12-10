@@ -465,13 +465,11 @@ class Parts(Strict):
     color: Color = "#FFFFFF"
     outline: float = Field(default=2, ge=0, le=20)
     outline_color: Color = "#000000"
-    # Bottom: centred on the picture near its bottom edge, as the page the owner pointed at
-    # has it (2026-12-10). Top left keeps clear of the subtitles a video carries at its
-    # bottom: above the picture where the frame has room, else on it (render/parts.py).
+    # Bottom: centred just under the picture (owner, 2026-12-10), not on it, where a video
+    # carries its own subtitles; top left: above it. Either way beside the picture where
+    # the frame has room, else on it (render/parts.py).
     position: Literal["top-left", "bottom"] = "bottom"
-    offset: int = Field(
-        default=52, ge=0, le=4000, description="px up from the picture's bottom to the label"
-    )
+    offset: int = Field(default=52, ge=0, le=4000, description="px from the bottom to the label")
     margin: int = Field(default=28, ge=0, le=2000, description="px round the corner texts")
 
     @model_validator(mode="before")

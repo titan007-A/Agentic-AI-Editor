@@ -441,29 +441,35 @@ def test_the_label_goes_at_the_bottom_in_the_middle_unless_top_left_is_chosen():
 
 
 @pytest.mark.parametrize("source", [(1920, 1080), (1440, 1080), (1080, 1080), (1080, 1350)])
-def test_the_label_sits_on_the_pictures_bottom_and_the_page_name_above_it(tmp_path, source):
+def test_the_label_sits_under_the_picture_and_the_page_name_above_it(tmp_path, source):
     preset = named(load_preset(VERTICAL), page_name="@mypage")
     top, bottom = part_render.picture_rows(preset, source)
     assert bottom - top == round(1080 * source[1] / source[0] / 2) * 2
-    placed, (left, _, right, _) = inked(tmp_path, preset, (top, bottom))
+    placed, (_, _, right, _) = inked(tmp_path, preset, (top, bottom))
     assert [p.lines for p in placed] == [["@mypage"], ["Part 1"]]
-    assert left > 300 and right > 1020  # the label in the middle, the page's name right
+    assert right > 1020  # the page's name at the right
     name, label = (p.band for p in placed)
     # The page's name on the free rows right above the picture, clear of what Instagram
     # draws over a reel's top.
     assert name[0] >= compose.SAFE_TOP - OUTLINE and name[1] <= top - part_render.GAP + OUTLINE
     assert top - name[1] < 40
-    # The label on the picture, just up from its bottom edge, in the middle across; where
-    # that edge is under Instagram's caption, as high as clears it.
-    if bottom <= 1920 - compose.SAFE_BOTTOM:
-        assert bottom - 60 < label[0] < label[1] < bottom - 8
+    # The label right under the picture, in the middle across, never on it (a video's own
+    # subtitles sit at its bottom), and clear of Instagram's caption; where only that
+    # caption has room under it, above the picture at the left after all.
+    if bottom + 70 < 1920 - compose.SAFE_BOTTOM:
+        assert bottom + part_render.GAP - OUTLINE <= label[0] < bottom + 40
+        assert label[1] <= 1920 - compose.SAFE_BOTTOM
+        assert abs(sum(placed[1].columns(1080)) / 2 - 540) <= 2
+        # "Last Episode" is wider and reaches lower ("p"), still clear of Instagram's.
+        _, (left, above, right, below) = inked(
+            tmp_path, named(preset, page_name=""), (top, bottom), 6, 6
+        )
+        assert abs((left + right) / 2 - 540) <= 4 and above >= bottom
+        assert below <= 1920 - compose.SAFE_BOTTOM
     else:
         assert source == (1080, 1350)
-        assert 1920 - compose.SAFE_BOTTOM - 60 < label[1] <= 1920 - compose.SAFE_BOTTOM
-    assert abs(sum(placed[1].columns(1080)) / 2 - 540) <= 2
-    # "Last Episode" is wider and reaches lower ("p"), still on the picture.
-    _, (left, _, right, below) = inked(tmp_path, named(preset, page_name=""), (top, bottom), 6, 6)
-    assert abs((left + right) / 2 - 540) <= 4 and below < bottom
+        assert compose.SAFE_TOP - OUTLINE <= label[0] < label[1] <= top - part_render.GAP + OUTLINE
+        assert placed[1].columns(1080)[0] < 60
 
 
 @pytest.mark.parametrize("source", [(1920, 1080), (1440, 1080), (1080, 1080), (1080, 1350)])
@@ -602,14 +608,15 @@ def test_a_wide_video_comes_out_vertical_whole_and_unstretched(tmp_path, width, 
         assert abs(top - (y1 - side if low else y0)) <= near, colour
         # And still a square, of the size the one scale gives: nothing is stretched.
         assert abs((far - left) - side) <= near and abs((bottom - top) - side) <= near, colour
-    # The rest of the frame is the background, but for the page's name above the picture.
+    # The rest of the frame is the background, but for the page's name above the picture
+    # and the label centred right under it: nothing is written over the picture.
     grey = frame.convert("L")
-    assert grey.crop((0, y1 + 2, 1080, 1920)).getextrema()[1] < 40
     assert grey.crop((0, 0, 1080, compose.SAFE_TOP)).getextrema()[1] < 40
     words = grey.crop((0, compose.SAFE_TOP, 1080, y0 - 2)).point(lambda v: 255 if v > 200 else 0)
     assert words.getbbox() is not None  # "@mypage"
-    # "Part 1" in white on the picture, in the middle just up from its bottom, and no other
-    # white lettering over it.
-    white = grey.crop((x0, y0, x1, y1)).point(lambda v: 255 if v > 245 else 0)
-    left, top, right, bottom = white.getbbox()
-    assert abs((left + right) / 2 - 540) <= 4 and (y1 - y0) - 70 < top < bottom < (y1 - y0) - 4
+    under = grey.crop((0, y1 + 2, 1080, 1920)).point(lambda v: 255 if v > 200 else 0)
+    left, top, right, bottom = under.getbbox()  # "Part 1"
+    assert abs((left + right) / 2 - 540) <= 4 and top < 60
+    assert y1 + 2 + bottom <= 1920 - compose.SAFE_BOTTOM
+    inside = grey.crop((x0 + 4, y0 + 4, x1 - 4, y1 - 4)).point(lambda v: 255 if v > 245 else 0)
+    assert inside.getbbox() is None  # no white lettering over the picture

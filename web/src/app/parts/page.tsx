@@ -226,7 +226,7 @@ function NewParts({ onCreated }: { onCreated: () => void }) {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="bottom">bottom, in the middle of the picture</SelectItem>
+                      <SelectItem value="bottom">below the picture, in the middle</SelectItem>
                       <SelectItem value="top-left">above the picture, left</SelectItem>
                     </SelectContent>
                   </Select>

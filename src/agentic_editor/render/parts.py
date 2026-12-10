@@ -1,9 +1,9 @@
 """Rendering one part of a long video (presets.Parts): the whole picture fitted in the
 frame at its own shape (video.band_fit, as every preset that shows a picture whole), one
-overlay laid over every frame, the sound as it was. The label goes centred on the picture
-near its bottom (or top left beside it), the page's name beside the picture where the
-frame has room, else on it. The preset preview pastes the very same overlay, so the words
-land on the same pixels in both."""
+overlay laid over every frame, the sound as it was. The label (centred under the picture,
+or top left above it) and the page's name go beside the picture where the frame has room,
+never over a video's own subtitles at its bottom, else on it. The preset preview pastes the
+very same overlay, so the words land on the same pixels in both."""
 
 from pathlib import Path
 
@@ -30,9 +30,12 @@ def picture_rows(preset: Preset, source: tuple[int, int]) -> tuple[int, int]:
     return top, bottom
 
 
-def corner_blocks(preset: Preset, number: int, total: int) -> list[TextBlock]:
+def corner_blocks(
+    preset: Preset, number: int, total: int, position: str | None = None
+) -> list[TextBlock]:
     """The page's name top right and the part's label at the bottom in the middle, or top
-    left (parts.position), as they go on a picture that fills the frame."""
+    left (parts.position, or `position` instead), as they go on a picture that fills the
+    frame."""
     spec, width = preset.parts, preset.size[0]
     look = dict(
         font=spec.font, color=spec.color, outline=spec.outline,
@@ -46,7 +49,7 @@ def corner_blocks(preset: Preset, number: int, total: int) -> list[TextBlock]:
         )  # fmt: skip
         found.append(top_right)
     if words := plan.label(spec, number, total).strip():
-        if spec.position == "bottom":
+        if (position or spec.position) == "bottom":
             where = dict(anchor="bottom", offset=spec.offset, max_width=max(100, width - 80))
         else:
             where = dict(anchor="top", offset=spec.margin, align="left", inset=spec.margin,
@@ -75,44 +78,42 @@ def _safe(frame: tuple[int, int]) -> tuple[int, int]:
     return (compose.SAFE_TOP, compose.SAFE_BOTTOM) if height > width else (0, 0)
 
 
-def above(
+def beside(
     block: TextBlock, font, frame: tuple[int, int], rows: tuple[int, int]
 ) -> text.Placed | None:
-    """A text of the top (the page's name, a label top left) in the free rows above the
-    picture, GAP px from it; None when it doesn't fit there clear of what Instagram draws
-    over a reel's top."""
-    safe_top, _ = _safe(frame)
-    put = text.place(block.model_copy(update={"offset": rows[0]}), font, frame, rows, GAP)
-    over, under = put.band
-    fits = over >= max(safe_top, text.EDGE_MARGIN) and under <= rows[0] - GAP + 1
-    return put if fits else None
-
-
-def on_bottom(block: TextBlock, font, frame: tuple[int, int], rows: tuple[int, int]) -> text.Placed:
-    """The label at the bottom: on the picture, its ink `offset` px up from the picture's
-    bottom edge, or higher where that edge runs into what Instagram draws over a reel."""
+    """The label or the page's name in the free rows above the picture (below it, for a
+    label at the bottom), GAP px from it; None when it doesn't fit there clear of what
+    Instagram draws over a reel's top and bottom."""
     height = frame[1]
-    _, safe_bottom = _safe(frame)
-    up = max(height - rows[1] + block.offset, safe_bottom + block.size)
-    return text.place(block.model_copy(update={"offset": up}), font, frame, None, None)
+    safe_top, safe_bottom = _safe(frame)
+    top = block.anchor == "top"
+    edge = rows[0] if top else height - rows[1]
+    put = text.place(block.model_copy(update={"offset": edge}), font, frame, rows, GAP)
+    above, below = put.band
+    if top:
+        fits = above >= max(safe_top, text.EDGE_MARGIN) and below <= rows[0] - GAP + 1
+    else:
+        fits = above >= rows[1] + GAP - 1 and below <= height - max(safe_bottom, text.EDGE_MARGIN)
+    return put if fits else None
 
 
 def corner_text(
     preset: Preset, number: int, total: int, face, rows: tuple[int, int] | None
 ) -> list[text.Placed]:
-    """The page's name and the label as placed. With the picture's `rows` known, the label
-    at the bottom goes on the picture near its bottom edge (on_bottom); a text of the top
-    keeps off it where the frame has rows to spare above it that can be read, and a picture
-    that fills the frame has it on it, below what Instagram draws over. Without `rows`, the
+    """The page's name and the label as placed. With the picture's `rows` known they keep
+    off it wherever the frame has rows to spare that can be read: above it (below, for a
+    label at the bottom; and above after all when only there is room). A picture that
+    fills the frame has them on it, inside what Instagram draws over. Without `rows`, the
     frame's own corners."""
     frame = preset.size
     safe_top, safe_bottom = _safe(frame)
+    apart = corner_blocks(preset, number, total, "top-left")
     placed = []
-    for block in corner_blocks(preset, number, total):
+    for block, other in zip(corner_blocks(preset, number, total), apart, strict=True):
         font = face(block.font, block.text)
         put = None
         if rows is not None:
-            put = (on_bottom if block.anchor == "bottom" else above)(block, font, frame, rows)
+            put = beside(block, font, frame, rows) or beside(other, font, frame, rows)
         if put is None:
             top = block.anchor == "top"
             inside = max(block.offset, safe_top if top else safe_bottom + block.size)
@@ -135,9 +136,8 @@ def overlay(
     """The frame-sized transparent PNG of everything drawn over a part (text, pictures,
     logo, watermark), and its text as placed. `rows`: the rows of the frame the video
     covers (picture_rows), so the label and the page's name go beside it where there is
-    room, the label at the bottom on it (corner_text); not given, they go at the frame's
-    corners. A picture that can't be read is left out and said in `missing`; without
-    `missing` it is an error."""
+    room (corner_text); not given, they go at the frame's corners. A picture that can't be
+    read is left out and said in `missing`; without `missing` it is an error."""
     face = compose.text_face(settings, None)
     frame = preset.size
 
