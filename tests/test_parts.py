@@ -434,37 +434,59 @@ def inked(tmp_path, preset, picture, number=1, total=6):
         return placed, drawn.getbbox()
 
 
+def test_the_label_goes_at_the_bottom_in_the_middle_unless_top_left_is_chosen():
+    assert Parts().position == "bottom" and load_preset(VERTICAL).parts.position == "bottom"
+    # The tab's earlier wide preset keeps the corner its parts were made with.
+    assert load_preset(SHIPPED).parts.position == "top-left"
+
+
 @pytest.mark.parametrize("source", [(1920, 1080), (1440, 1080), (1080, 1080), (1080, 1350)])
-def test_the_label_and_the_page_name_sit_above_a_picture_that_leaves_room(tmp_path, source):
+def test_the_label_sits_on_the_pictures_bottom_and_the_page_name_above_it(tmp_path, source):
     preset = named(load_preset(VERTICAL), page_name="@mypage")
     top, bottom = part_render.picture_rows(preset, source)
     assert bottom - top == round(1080 * source[1] / source[0] / 2) * 2
+    placed, (left, _, right, _) = inked(tmp_path, preset, (top, bottom))
+    assert [p.lines for p in placed] == [["@mypage"], ["Part 1"]]
+    assert left > 300 and right > 1020  # the label in the middle, the page's name right
+    name, label = (p.band for p in placed)
+    # The page's name on the free rows right above the picture, clear of what Instagram
+    # draws over a reel's top.
+    assert name[0] >= compose.SAFE_TOP - OUTLINE and name[1] <= top - part_render.GAP + OUTLINE
+    assert top - name[1] < 40
+    # The label on the picture, just up from its bottom edge, in the middle across; where
+    # that edge is under Instagram's caption, as high as clears it.
+    if bottom <= 1920 - compose.SAFE_BOTTOM:
+        assert bottom - 60 < label[0] < label[1] < bottom - 8
+    else:
+        assert source == (1080, 1350)
+        assert 1920 - compose.SAFE_BOTTOM - 60 < label[1] <= 1920 - compose.SAFE_BOTTOM
+    assert abs(sum(placed[1].columns(1080)) / 2 - 540) <= 2
+    # "Last Episode" is wider and reaches lower ("p"), still on the picture.
+    _, (left, _, right, below) = inked(tmp_path, named(preset, page_name=""), (top, bottom), 6, 6)
+    assert abs((left + right) / 2 - 540) <= 4 and below < bottom
+
+
+@pytest.mark.parametrize("source", [(1920, 1080), (1440, 1080), (1080, 1080), (1080, 1350)])
+def test_a_label_top_left_sits_above_a_picture_that_leaves_room(tmp_path, source):
+    preset = named(load_preset(VERTICAL), page_name="@mypage", position="top-left")
+    top, bottom = part_render.picture_rows(preset, source)
     placed, (left, above, right, below) = inked(tmp_path, preset, (top, bottom))
     assert [p.lines for p in placed] == [["@mypage"], ["Part 1"]]
     # On the free rows right above the picture, not on it, and clear of what Instagram
     # draws over a reel's top; the label at the left, the page's name at the right.
     assert above >= compose.SAFE_TOP - OUTLINE and below <= top - part_render.GAP + OUTLINE
     assert top - below < 40 and left < 60 and right > 1020
-    # At the bottom instead: right under the picture, clear of the reel's own caption;
-    # where only Instagram's caption has room there, above the picture after all.
-    under = named(preset, position="bottom", page_name="")
-    _, (_, above, _, below) = inked(tmp_path, under, (top, bottom), 6)
-    if bottom + 70 < 1920 - compose.SAFE_BOTTOM:
-        assert bottom + part_render.GAP - OUTLINE <= above and above - bottom < 40
-        assert below <= 1920 - compose.SAFE_BOTTOM
-    else:
-        assert source == (1080, 1350)
-        assert above >= compose.SAFE_TOP - OUTLINE and below <= top - part_render.GAP + OUTLINE
 
 
 @pytest.mark.parametrize("source", [(1080, 1920), (1080, 2340), (1080, 1700)])
 def test_on_a_picture_that_fills_the_frame_they_go_on_it_where_they_can_be_read(tmp_path, source):
-    preset = named(load_preset(VERTICAL), page_name="@mypage")
+    preset = named(load_preset(VERTICAL), page_name="@mypage", position="top-left")
     rows = part_render.picture_rows(preset, source)
     # No room above that isn't under Instagram's own header: on the picture, below it.
     _, (left, above, right, below) = inked(tmp_path, preset, rows)
     assert compose.SAFE_TOP - OUTLINE <= above < below < compose.SAFE_TOP + 80
     assert left < 60 and right > 1020
+    # The label at the bottom: above Instagram's caption, not under it.
     under = named(preset, position="bottom", page_name="")
     _, (_, above, _, below) = inked(tmp_path, under, rows)
     assert below <= 1920 - compose.SAFE_BOTTOM and above > 1920 - compose.SAFE_BOTTOM - 120
@@ -580,12 +602,14 @@ def test_a_wide_video_comes_out_vertical_whole_and_unstretched(tmp_path, width, 
         assert abs(top - (y1 - side if low else y0)) <= near, colour
         # And still a square, of the size the one scale gives: nothing is stretched.
         assert abs((far - left) - side) <= near and abs((bottom - top) - side) <= near, colour
-    # The rest of the frame is the background, but for the label and the page's name,
-    # which are above the picture and not on it.
+    # The rest of the frame is the background, but for the page's name above the picture.
     grey = frame.convert("L")
     assert grey.crop((0, y1 + 2, 1080, 1920)).getextrema()[1] < 40
     assert grey.crop((0, 0, 1080, compose.SAFE_TOP)).getextrema()[1] < 40
     words = grey.crop((0, compose.SAFE_TOP, 1080, y0 - 2)).point(lambda v: 255 if v > 200 else 0)
-    assert words.getbbox() is not None  # "Part 1" and "@mypage"
-    inside = grey.crop((x0 + 4, y0 + 4, x1 - 4, y1 - 4)).point(lambda v: 255 if v > 245 else 0)
-    assert inside.getbbox() is None  # no white lettering over the picture
+    assert words.getbbox() is not None  # "@mypage"
+    # "Part 1" in white on the picture, in the middle just up from its bottom, and no other
+    # white lettering over it.
+    white = grey.crop((x0, y0, x1, y1)).point(lambda v: 255 if v > 245 else 0)
+    left, top, right, bottom = white.getbbox()
+    assert abs((left + right) / 2 - 540) <= 4 and (y1 - y0) - 70 < top < bottom < (y1 - y0) - 4

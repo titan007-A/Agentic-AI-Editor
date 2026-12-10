@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   clock,
   keptForm,
+  keptText,
   lengthProblem,
   PARTS_DEFAULTS,
   partsChoices,
@@ -26,7 +27,7 @@ test("the form opens with 1:30 to 2:30 and nothing wrong", () => {
     longest: 150,
     label: "Part {part}",
     last_label: "Last Episode",
-    position: "top-left",
+    position: "bottom",
     page_name: "",
   });
 });
@@ -49,17 +50,22 @@ test("without the label nothing is written on the parts", () => {
 });
 
 test("what was chosen last time comes back, and nonsense doesn't", () => {
-  const kept = JSON.stringify({ shortest: "60", labelled: false, position: "bottom", x: 1 });
-  assert.deepEqual(keptForm(kept), {
-    ...PARTS_DEFAULTS,
-    shortest: "60",
-    labelled: false,
-    position: "bottom",
-  });
+  const form = { ...PARTS_DEFAULTS, shortest: "60", labelled: false, position: "top-left" };
+  assert.deepEqual(keptForm(keptText(form)), form);
+  assert.deepEqual(keptForm(keptText({ ...form, position: "bottom" })).position, "bottom");
   assert.deepEqual(keptForm(null), PARTS_DEFAULTS);
   assert.deepEqual(keptForm("not json"), PARTS_DEFAULTS);
   assert.deepEqual(keptForm('{"shortest": 60, "position": "middle"}'), PARTS_DEFAULTS);
   assert.deepEqual(keptForm("[1]"), PARTS_DEFAULTS);
+});
+
+test("a form kept before the label moved to the bottom opens with it at the bottom", () => {
+  const before = JSON.stringify({ shortest: "60", position: "top-left", page_name: "@page" });
+  assert.deepEqual(keptForm(before), {
+    ...PARTS_DEFAULTS,
+    shortest: "60",
+    page_name: "@page",
+  });
 });
 
 const part = (id, number, of, preset = "story-parts-9x16") => ({
