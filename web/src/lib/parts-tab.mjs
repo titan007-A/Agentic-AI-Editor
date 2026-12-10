@@ -24,9 +24,14 @@ export const PARTS_DEFAULTS = {
   labelled: true,
   label: "Part {part}",
   last_label: "Last Episode",
-  position: "top-left",
+  position: "bottom",
   page_name: "",
 };
+
+// Marks a kept form whose label's place was there to choose since the label moved to the
+// bottom by default (2026-12-10). A form kept before has "top-left" only because that was
+// how the form opened, so it opens at the bottom like everyone's.
+const PLACES = 2;
 
 // The server's limits (presets.Parts), so a wrong length is said before anything uploads.
 export const SHORTEST = [10, 600];
@@ -89,10 +94,18 @@ export function keptForm(stored) {
   for (const key of Object.keys(PARTS_DEFAULTS)) {
     if (typeof found[key] === typeof PARTS_DEFAULTS[key]) form[key] = found[key];
   }
-  if (form.position !== "top-left" && form.position !== "bottom") {
+  if (found.places !== PLACES || (form.position !== "top-left" && form.position !== "bottom")) {
     form.position = PARTS_DEFAULTS.position;
   }
   return form;
+}
+
+/**
+ * The form as this browser keeps it for next time (keptForm reads it back).
+ * @param {PartsForm} form
+ */
+export function keptText(form) {
+  return JSON.stringify({ ...form, places: PLACES });
 }
 
 /**

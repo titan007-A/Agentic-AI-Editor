@@ -32,6 +32,7 @@ import { timeLeft } from "@/lib/eta";
 import {
   clock,
   keptForm,
+  keptText,
   lengthProblem,
   partsChoices,
   PARTS_DEFAULTS,
@@ -94,7 +95,7 @@ function NewParts({ onCreated }: { onCreated: () => void }) {
           : `Making part 1 of ${jobs.length} videos as a trial`,
       );
       try {
-        localStorage.setItem(KEY, JSON.stringify(form));
+        localStorage.setItem(KEY, keptText(form));
       } catch {
         // Not kept; chosen again next time.
       }
@@ -225,8 +226,8 @@ function NewParts({ onCreated }: { onCreated: () => void }) {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
+                      <SelectItem value="bottom">bottom, in the middle of the picture</SelectItem>
                       <SelectItem value="top-left">above the picture, left</SelectItem>
-                      <SelectItem value="bottom">below the picture</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
