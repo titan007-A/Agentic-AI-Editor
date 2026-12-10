@@ -1,5 +1,6 @@
 """Story carousels: picture posts of 3 to 8 slides that tell one true story about a singer,
-the way pages like @songss post them (a photo, a headline in tall letters, "SWIPE"; then
+or about any subject with a Wikipedia article (a person, a ship, a battle, a disaster, an
+ocean), the way pages like @songss post them (a photo, a headline in tall letters, "SWIPE"; then
 the story a sentence a slide). For the owner's pages in languages they don't read, so
 nothing in them may be wrong: every word on a slide is a source's, and every photo has the
 singer's face in it.
@@ -33,6 +34,10 @@ The photos:
   near the story's, with one main face that half-matches today's, and that agree with two
   or more others of them, are the singer then; a picture is then kept by today's face or by
   that one, and pictures of the story's time come first.
+- A subject Wikidata doesn't call a human (a ship, a battle, an ocean) has no face to check
+  a search's pictures by: its photos are its Wikipedia article's own and Commons files with
+  its name, the story's year first. A person's are those too when big enough, as well as
+  the search's (an image search can answer with someone else's pictures altogether).
 - Stock libraries (Alamy, Getty...) are left out too: their previews carry watermarks. When
   three or more pictures are of the story's time, only those are used.
 
@@ -58,7 +63,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 import httpx
 from PIL import Image, ImageDraw, ImageFont
@@ -163,6 +168,30 @@ TRUSTED = (
     "musicbrainz.org",
     "people.com",
     "variety.com",
+    # beyond music: news agencies, history, science, the sea, the armed forces
+    "reuters.com",
+    "apnews.com",
+    "ilpost.it",
+    "focus.it",
+    "nationalgeographic.com",
+    "nationalgeographic.it",
+    "nationalgeographic.com.es",
+    "muyinteresante.es",
+    "history.com",
+    "smithsonianmag.com",
+    "si.edu",
+    "nasa.gov",
+    "noaa.gov",
+    "nps.gov",
+    "loc.gov",
+    "archives.gov",
+    "history.navy.mil",
+    "army.mil",
+    "defense.gov",
+    "iwm.org.uk",
+    "livescience.com",
+    "scientificamerican.com",
+    "newscientist.com",
 )
 YUNET = "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
 SFACE = "https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx"
@@ -194,8 +223,21 @@ def names_numbers(text: str) -> set[str]:
     return {norm(t) for t in re.findall(r"[A-ZÀ-Ý][\wÀ-ÿ'’]+|\d{2,}", text) if t != first}
 
 
+# Words ending in a full stop that don't end a sentence ("Mr. Volare").
+SHORT_FOR = {"mr", "mrs", "ms", "dr", "st", "jr", "sr", "sig", "dott", "prof", "ing", "sen", "on"}
+
+
 def sentences(source: str) -> list[str]:
-    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", source) if s.strip()]
+    out = []
+    for piece in re.split(r"(?<=[.!?])[ \t]+|\n+", source):
+        piece = piece.strip()
+        if not piece:
+            continue
+        if out and out[-1].endswith(".") and out[-1][:-1].rsplit(" ", 1)[-1].lower() in SHORT_FOR:
+            out[-1] += " " + piece
+        else:
+            out.append(piece)
+    return out
 
 
 def source_sentence(source: str, quote: str, share: float = 0.6, least: int = 4) -> str:
@@ -391,6 +433,52 @@ class Web:
             for row in got["results"].get("bindings", [])
             if row.get("item", {}).get("value")
         }
+
+    def is_person(self, qid: str | None) -> bool:
+        """Whether Wikidata says the subject is a human (P31 = Q5): a person's photos are
+        chosen by their face, a ship's, a battle's or an ocean's are the article's own.
+        Without an answer, a person."""
+        if not qid:
+            return True
+        got = self.wiki(
+            "https://www.wikidata.org/w/api.php",
+            action="wbgetclaims",
+            entity=qid,
+            property="P31",
+            format="json",
+        )
+        claims = got.get("claims", {}).get("P31")
+        if not claims:
+            return True
+        return any(
+            ((c.get("mainsnak", {}).get("datavalue") or {}).get("value") or {}).get("id") == "Q5"
+            for c in claims
+        )
+
+    def article_pictures(self, title: str, lang: str) -> list[str]:
+        """The pictures in a Wikipedia article (no drawings: SVGs, flags, icons, maps)."""
+        got = self.wiki(
+            f"https://{lang}.wikipedia.org/w/api.php",
+            action="query",
+            titles=title,
+            generator="images",
+            gimlimit=40,
+            prop="imageinfo",
+            iiprop="url",
+            iiurlwidth=1200,
+            format="json",
+        )
+        urls = []
+        for page in (got.get("query", {}).get("pages", {}) or {}).values():
+            name = page.get("title", "").lower()
+            if not re.search(r"\.(jpe?g|png|tiff?)$", name) or re.search(
+                r"flag|logo|icon|map|coat_of_arms|stemma|bandiera|mappa|symbol",
+                name.replace(" ", "_"),
+            ):
+                continue
+            info = (page.get("imageinfo") or [{}])[0]
+            urls.append(info.get("thumburl") or info.get("url"))
+        return [u for u in urls if u]
 
     def portraits(self, name: str, qid: str | None) -> list[str]:
         """Pictures surely of the singer: Wikidata's (P18), and Commons files with the
@@ -607,7 +695,7 @@ def of_year(cand: dict, year: int | None) -> bool:
     if not year:
         return False
     said = " ".join((cand.get("title", ""), cand.get("page", ""), cand.get("url", "")))
-    found = re.findall(r"(?<!\d)(19[5-9]\d|20[0-3]\d)(?!\d)", said)
+    found = re.findall(r"(?<!\d)(1[0-9]\d\d|20[0-3]\d)(?!\d|px)", said)
     return any(abs(int(y) - year) <= NEAR_YEAR for y in found)
 
 
@@ -910,7 +998,7 @@ STORY = (
     "(a headline under 14 words that the source makes true, in {language}), highlight (1-3 "
     "words of the cover to colour), year (the year the story happens), slides (5 to 7 "
     "sentences of the source that, read in order, tell this story and what the cover "
-    "promises, not the singer's whole life; prefer sentences under 30 words; each 'quote' "
+    "promises, not everything about {singer}; prefer sentences under 30 words; each 'quote' "
     "copied word for word from the source, one whole sentence), and photo_queries (3 short image "
     "searches for pictures of {singer} at the time of this story: name, year, event).\n\n"
     "SOURCE:\n{source}"
@@ -989,6 +1077,33 @@ def gloss(llm, lines: list[str]) -> list[str]:
     return (got + [""] * len(lines))[: len(lines)]
 
 
+def file_of(url: str) -> str:
+    """A picture's file name, the same for a Commons file and its thumbnails."""
+    title = unquote(urlparse(url or "").path.rsplit("/", 1)[-1]).replace(" ", "_")
+    return re.sub(r"^\d+px-", "", title).lower()
+
+
+def own_pictures(urls: list, web: Web, year: int | None, want: int) -> list[dict]:
+    """For a subject that isn't a person (a ship, a battle, an ocean): the Wikipedia and
+    Commons pictures of it, big enough for a slide, the story's time first. No image
+    search: nothing tells a search's pictures of the right ship from others."""
+    pool, seen = [], set()
+    for url in urls:
+        if not url or file_of(url) in seen:
+            continue
+        seen.add(file_of(url))
+        img = web.picture(url)
+        if img is None:
+            continue
+        cand = {"url": url, "page": url, "title": file_of(url), "img": img, "face": None}
+        cand.update(score=0.0, era=of_year(cand, year), pixels=img.shape[0] * img.shape[1])
+        pool.append(cand)
+        if len(pool) >= 3 * want:
+            break
+    pool.sort(key=lambda c: (c["era"], c["pixels"]), reverse=True)
+    return pool[:want]
+
+
 def make(
     singer: str,
     idea: str,
@@ -1000,7 +1115,7 @@ def make(
 ) -> Carousel:
     """Research, write and check a carousel, and choose its photos (see the module's doc).
     `planner()` opens the planning model; `faces` None makes one without photos."""
-    progress("reading the singer's Wikipedia articles")
+    progress("reading the Wikipedia articles")
     first = web.article(singer, lang)
     if not first:
         raise CarouselError(f"no {LANGS.get(lang, lang)} Wikipedia article for {singer!r}")
@@ -1018,13 +1133,15 @@ def make(
             raise CarouselError(f"the planning model couldn't plan the story: {exc}") from exc
         out.cover, out.highlight = story["cover"].strip(), story["highlight"].strip()
         year = story.get("year")
-        out.year = year if isinstance(year, int) and 1900 < year < 2100 else None
+        out.year = year if isinstance(year, int) and 1000 < year < 2100 else None
         for picked in story["slides"]:
-            quoted = picked["quote"].strip()
-            sentence = source_sentence(first["text"], quoted) or quoted
-            slide = Slide(slide_text(sentence), sentence)
-            if all(norm(slide.text) != norm(s.text) for s in out.slides):
-                out.slides.append(slide)
+            # A quote of several sentences (a whole paragraph, asked for one) is a slide
+            # for each of them: a slide is one sentence.
+            for quoted in sentences(picked["quote"]):
+                sentence = source_sentence(first["text"], quoted) or quoted
+                slide = Slide(slide_text(sentence), sentence)
+                if all(norm(slide.text) != norm(s.text) for s in out.slides):
+                    out.slides.append(slide)
     # In the article's order (the story's), whatever order the model gave them in.
     place_of = lambda s: first["text"].find(s.quote)  # noqa: E731
     out.slides.sort(key=lambda s: (place_of(s) < 0, place_of(s)))
@@ -1058,9 +1175,21 @@ def make(
         "\n\n" + ASK.get(lang, ASK["en"]) if kept else ""
     )
 
-    if faces is not None and kept:
+    if faces is not None and kept and not web.is_person(first.get("qid")):
+        progress("taking the article's own photos")
+        out.photos = own_pictures(
+            [
+                first.get("image"),
+                *web.article_pictures(first["title"], lang),
+                *web.portraits(singer, first.get("qid")),
+            ],
+            web,
+            out.year,
+            len(kept) + 1,
+        )
+    elif faces is not None and kept:
         progress("finding photos with the singer's face")
-        refs = []
+        refs, pool, seen = [], [], set()
         for url in (
             [first.get("image")]
             + [a.get("image") for a in seconds]
@@ -1070,11 +1199,25 @@ def make(
             found = faces.find(img) if img is not None else []
             if len(found) == 1:  # one face only: surely the singer's
                 refs.append(found[0][1])
+            # Wikipedia's and Commons' pictures are free to use and surely of the singer:
+            # slide photos too when big enough (an image search may find nothing usable).
+            file = file_of(url)
+            if found and min(img.shape[:2]) >= 500 and file not in seen:
+                seen.add(file)
+                pool.append(
+                    {
+                        "url": url,
+                        "page": url,
+                        "title": file,
+                        "img": img,
+                        "found": found,
+                        "pixels": img.shape[0] * img.shape[1],
+                    }
+                )
         if refs:
             queries = [q for q in story.get("photo_queries", [])[:3] if q.strip()]
             if out.year:
                 queries += [f"{singer} {out.year}", f"{singer} {str(out.year)[:3]}0s"]
-            pool, seen = [], set()
             for query in queries or [singer]:
                 for cand in web.images(query):
                     if cand["url"] in seen:
@@ -1142,9 +1285,10 @@ def write(
     lines += ["", "Sources: " + " | ".join(out.sources), "", "Photos:"]
     for p in out.photos:
         when = f"says {out.year}" if p.get("era") else "year not known"
-        lines.append(f"  - {p['page']} (face {p['score']:.2f}, {when})")
+        how = f"face {p['score']:.2f}" if p.get("face") is not None else "the article's own"
+        lines.append(f"  - {p['page']} ({how}, {when})")
     if not out.photos:
-        lines.append("  (none with the singer's face: add your own)")
+        lines.append("  (none found: add your own)")
     (folder / "review.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     plain = {k: v for k, v in out.__dict__.items() if k not in ("slides", "photos")}
     plain["slides"] = [s.__dict__ for s in out.slides]
@@ -1160,11 +1304,12 @@ def write(
 # ---------------------------------------------------------------- ideas
 
 IDEAS = (
-    "You plan story carousels for an Instagram page of {language} music: each one ONE "
-    "surprising, emotional or little-known true story about a singer or a song, with a hook "
-    "that makes people swipe. Recent news works when it is surprising; old stories behind "
-    "famous songs work best. From the material below give 8 ideas, each one a story the "
-    "material itself tells (never invent): singer, kind ('recent' or 'past'), idea (one "
+    "You plan story carousels for an Instagram page in {language}: each one ONE surprising, "
+    "emotional or little-known true story about one of the subjects below (a person, a song, "
+    "a ship, a battle, a disaster, a place...), with a hook that makes people swipe. Recent "
+    "news works when it is surprising; little-known stories behind famous things work best. "
+    "From the material below give 8 ideas, each one a story the material itself tells "
+    "(never invent): singer (the subject, as named below), kind ('recent' or 'past'), idea (one "
     "line, in English: what the story is), hook (the cover headline, in {language}, under "
     "14 words), why (one line in English: why people would care).{made}\n\n{material}"
 )
@@ -1182,9 +1327,10 @@ def ideas(
     progress: Callable[[str], None] = lambda message: None,
     made: list[tuple[str, str]] | None = None,
 ) -> list[dict]:
-    """Story ideas for these singers, from their news and Wikipedia articles. `made`: the
-    stories (singer, idea) the page already posted, which the model is told to leave out
-    (pagesingers.fresh drops the ones it proposes all the same)."""
+    """Story ideas for these subjects (singers, or any person or thing with a Wikipedia
+    article), from their news and Wikipedia articles. `made`: the stories (singer, idea)
+    the page already posted, which the model is told to leave out (pagesingers.fresh drops
+    the ones it proposes all the same)."""
     lines = []
     for name in singers:
         progress(f"reading about {name}")
