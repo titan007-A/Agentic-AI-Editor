@@ -403,3 +403,55 @@ def test_a_full_carousel_leaves_out_its_longest_sentence_first():
     carousel.fit_slides(slides, 5)
     assert not point.kept and not context.kept
     assert context.why == "only there for a sentence left out"
+
+
+def test_the_image_search_is_google_s_with_a_key_and_bing_s_always():
+    import html as h
+    import json as j
+
+    def bing_item(url, page):
+        return 'm="' + h.escape(j.dumps({"murl": url, "purl": page, "t": "b"})) + '"'
+
+    class Answer:
+        def __init__(self, text="", data=None):
+            self.text, self.data = text, data
+
+        def json(self):
+            return self.data
+
+    class Http:
+        def __init__(self):
+            self.posted = 0
+
+        def post(self, url, json=None, headers=None):
+            self.posted += 1
+            return Answer(
+                data={
+                    "images": [
+                        {"imageUrl": "https://g/1.jpg", "link": "https://news/a", "title": "g"},
+                        {
+                            "imageUrl": "https://g/2.jpg",
+                            "link": "https://www.alamy.com/x",
+                            "title": "g",
+                        },
+                    ]
+                }
+            )
+
+        def get(self, url, params=None):
+            return Answer(
+                " ".join(
+                    [
+                        bing_item("https://b/1.jpg", "https://blog/b"),
+                        bing_item("https://g/1.jpg", "https://news/a"),  # Google found it too
+                    ]
+                )
+            )
+
+    web = carousel.Web(serper_key="k")
+    web.http = Http()
+    assert [f["url"] for f in web.images("Anna Oxa 1978")] == ["https://g/1.jpg", "https://b/1.jpg"]
+    keyless = carousel.Web()
+    keyless.http = Http()
+    assert [f["url"] for f in keyless.images("Anna Oxa")] == ["https://b/1.jpg", "https://g/1.jpg"]
+    assert keyless.http.posted == 0  # no key (the Mac): Bing's only, as before

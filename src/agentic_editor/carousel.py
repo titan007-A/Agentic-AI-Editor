@@ -538,26 +538,54 @@ class Web:
         return [u for u in urls if u]
 
     def images(self, query: str, count: int = 35) -> list[dict]:
-        """Bing's image search: each picture's address, its page and its title."""
+        """An image search: each picture's address, its page and its title. Google's
+        through serper.dev when there is a key, and Bing's (no key) always, together: Bing
+        by December 2026 answered a script's "Loredana Bertè" with slides about classical
+        music, or nothing. A picture of someone else is left out later, by its face."""
+        found = []
+        if self.serper_key:
+            try:
+                r = self.http.post(
+                    "https://google.serper.dev/images",
+                    json={"q": query, "num": 40},
+                    headers={"X-API-KEY": self.serper_key},
+                )
+                found += [
+                    {
+                        "url": i.get("imageUrl", ""),
+                        "page": i.get("link", ""),
+                        "title": i.get("title", ""),
+                    }
+                    for i in r.json().get("images", [])
+                ]
+            except (httpx.HTTPError, ValueError, AttributeError):
+                pass
         try:
             r = self.http.get(
                 "https://www.bing.com/images/async",
                 params={"q": query, "first": 0, "count": count, "mmasync": 1},
             )
+            for raw in re.findall(r'\bm="(\{[^"]+\})"', r.text):
+                try:
+                    item = json.loads(html.unescape(raw))
+                except ValueError:
+                    continue
+                found.append(
+                    {
+                        "url": item.get("murl", ""),
+                        "page": item.get("purl", ""),
+                        "title": item.get("t", ""),
+                    }
+                )
         except httpx.HTTPError:
-            return []
-        found = []
-        for raw in re.findall(r'\bm="(\{[^"]+\})"', r.text):
-            try:
-                item = json.loads(html.unescape(raw))
-            except ValueError:
-                continue
-            url, page = item.get("murl", ""), item.get("purl", "")
-            if url and not any(
-                s in urlparse(page).netloc + urlparse(url).netloc for s in SKIP_SITES
-            ):
-                found.append({"url": url, "page": page, "title": item.get("t", "")})
-        return found
+            pass
+        seen, out = set(), []
+        for f in found:
+            sites = urlparse(f["page"]).netloc + urlparse(f["url"]).netloc
+            if f["url"] and f["url"] not in seen and not any(s in sites for s in SKIP_SITES):
+                seen.add(f["url"])
+                out.append(f)
+        return out
 
     def picture(self, url: str, smallest: int = 500):
         """A picture as OpenCV's BGR array; None for one that can't be had, or whose short
