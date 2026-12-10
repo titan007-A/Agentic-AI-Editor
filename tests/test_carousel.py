@@ -105,27 +105,36 @@ def picture(title, *faces, page="https://news.example/x"):
 
 
 def test_the_singer_of_the_story_s_year_is_learnt_from_pictures_that_say_it():
+    # Five numbers a face: the singer now, at 17 in four photos (each a little different,
+    # as photos are), and someone else.
+    now, other = unit(1, 0, 0, 0, 0), unit(0, 0, 0, 0, 1)
+    a, b = unit(0.35, 1, 0.5, 0, 0), unit(0.35, 1, -0.5, 0, 0)
+    c, d = unit(0.35, 1, 0, 0.5, 0), unit(0.35, 1, 0, -0.5, 0)
     pool = [
-        picture("Anna Oxa a Sanremo 1978", YOUNG + np.float32([0, 0, 0.02])),
-        picture("Anna Oxa nel 1979, Festivalbar", YOUNG + np.float32([0.02, 0, 0])),
-        picture("Anna Oxa, 1977", YOUNG),
-        picture("Un'emozione da poco", YOUNG),  # no year: kept by the young face
-        picture("Anna Oxa a Sanremo 2023", TODAY),  # today's face: kept, after those
-        picture("Dal 1978 a oggi: i look", TODAY),  # says 1978, shows today's face
-        picture("Matia Bazar 1978", OTHER),  # someone else of that year: never
+        picture("Anna Oxa a Sanremo 1978", a),
+        picture("Anna Oxa nel 1979, Festivalbar", b),
+        picture("Anna Oxa, 1977", c),
+        picture("Un'emozione da poco", d),  # no year: kept by the young face
+        picture("Anna Oxa a Sanremo 2023", now),  # today's face: kept, after those
+        picture("Dal 1978 a oggi: i look", now),  # says 1978, shows today's face
+        picture("Matia Bazar 1978", other),  # someone else of that year: never
     ]
     # Three pictures of then: only those ("from 1978 to today" isn't of then, for its face
     # is today's).
-    kept = carousel.choose(pool, [TODAY], cosine, 1978, want=10)
+    kept = carousel.choose(pool, [now], cosine, 1978, want=10)
     assert sorted(c["title"] for c in kept) == [
         "Anna Oxa a Sanremo 1978",
         "Anna Oxa nel 1979, Festivalbar",
         "Anna Oxa, 1977",
     ]
+    # The same photo from another site (the same face, a hair off) is shown once.
+    copy = picture("Anna Oxa 1978 foto", a + np.float32([0, 0, 0, 0, 0.01]), page="https://b/y")
+    again = carousel.choose([*pool, copy], [now], cosine, 1978, want=10)
+    assert len(again) == 3
     # Without pictures that say the year, the young face is never learnt: today's only.
     alone = carousel.choose(
-        [picture("Anna Oxa", YOUNG), picture("Anna Oxa oggi", TODAY)],
-        [TODAY],
+        [picture("Anna Oxa", a), picture("Anna Oxa oggi", now)],
+        [now],
         cosine,
         1978,
         want=10,
@@ -349,3 +358,48 @@ def test_a_subject_that_is_not_a_person_gets_its_article_s_own_pictures():
     got = carousel.own_pictures(urls, Pictures(), 1945, 5)
     assert [p["title"] for p in got] == ["survivors_1945.jpg", "uss_indianapolis_1937.jpg"]
     assert got[0]["era"] and got[0]["face"] is None
+
+
+def test_a_sentence_that_points_back_comes_with_the_one_before_it():
+    told = [
+        "Nel 1989 sposa il tennista Bjorn Borg a Milano.",
+        "Nel 2002 il tennista svedese si sposera con Patricia Ostfeldt.",
+        "In seguito a questo matrimonio lei denuncia Borg per bigamia nel 2002.",
+    ]
+
+    class Last(Writer):
+        def chat_json(self, messages, schema, **kwargs):
+            got = super().chat_json(messages, schema, **kwargs)
+            if "slides" in got:
+                got["slides"] = [{"quote": told[0]}, {"quote": told[2]}]
+            return got
+
+    class Short(Wiki):
+        def article(self, name, lang, title=None):
+            return super().article(name, lang, title) | {"text": " ".join(told)}
+
+    made = carousel.make("Anna Oxa", "x", "it", lambda: nullcontext(Last()), Short(), None)
+    assert [s.text for s in made.kept] == told
+    assert not carousel.before(" ".join(told), told[1])  # says it all itself
+
+
+def test_a_full_carousel_leaves_out_its_longest_sentence_first():
+    def slide(text, **kw):
+        s = carousel.Slide(text, text, kept=True, **kw)
+        return s
+
+    short = [slide(f"Nel {1980 + n} accade la cosa numero {n}.") for n in range(5)]
+    long = slide(ALBUM)  # three pages
+    context = slide("Nel 2002 il tennista si sposa ancora.", needs_only=True)
+    point = slide(
+        "In seguito a questo matrimonio lei lo denuncia.",
+        needs=context.quote,
+    )
+    slides = [short[0], long, *short[1:], context, point]
+    carousel.fit_slides(slides, 8)
+    assert not long.kept and long.why == "more than a carousel holds"
+    assert all(s.kept for s in [*short, context, point])
+    # no room for the one pointing back: the sentence there only for it goes too
+    carousel.fit_slides(slides, 5)
+    assert not point.kept and not context.kept
+    assert context.why == "only there for a sentence left out"

@@ -86,6 +86,7 @@ ASK = {
 SAME = 0.40  # SFace cosine at which two faces are one person (OpenCV says 0.363)
 YOUNG = 0.28  # a face that half-matches today's: maybe the singer decades younger
 ERA_SAME = 0.45  # and to count as the young singer, this close to one taken as them
+ONE_PHOTO = 0.88  # faces this alike are one photo (another site's copy, another crop)
 NEAR_YEAR = 2  # a picture "of the story's time" says a year within this of it
 # A sentence longer than this is too long for a carousel; up to it, a long one goes on
 # over the next slides (pieces()).
@@ -115,6 +116,7 @@ SKIP_SITES = (
     "bridgemanimages.",
     "mondadoriportfolio.",
     "fotoarena.",
+    "photo12.",
 )
 # Sites whose word counts as a second source: newspapers, broadcasters, music magazines and
 # reference sites with an editor.
@@ -227,6 +229,25 @@ def names_numbers(text: str) -> set[str]:
 SHORT_FOR = {"mr", "mrs", "ms", "dr", "st", "jr", "sr", "sig", "dott", "prof", "ing", "sen", "on"}
 
 
+# A sentence that points back ("In seguito a questo matrimonio": Borg's third, told the
+# sentence before, not hers) is wrong alone: it comes with the sentence before it. ("The
+# same year" only leaves the year unsaid, and stays a slide of its own.)
+POINTS_BACK = re.compile(
+    r"^(?:\W*[\w']+\W+){0,4}?(?:quest[oaie]|quest'|tale|tali|this|these|those"
+    r"|such|est[oae]s?|dich[oa]s?|cet|cette|ces)\b",
+    re.IGNORECASE,
+)
+
+
+def before(source: str, sentence: str) -> str:
+    """The source's sentence before this one, when this one points back; else ""."""
+    if not POINTS_BACK.match(sentence):
+        return ""
+    told = sentences(source)
+    n = next((i for i, s in enumerate(told) if s == sentence), 0)
+    return told[n - 1] if n > 0 else ""
+
+
 def sentences(source: str) -> list[str]:
     out = []
     for piece in re.split(r"(?<=[.!?])[ \t]+|\n+", source):
@@ -291,6 +312,8 @@ class Slide:
     also: str = ""  # where else it is said
     meaning: str = ""  # in Hinglish, for the owner (the model's translation)
     quote_meaning: str = ""
+    needs: str = ""  # the source sentence before it, which it points back to
+    needs_only: bool = False  # not chosen: only there for the one pointing back to it
 
 
 def check(slide: Slide, first: str, second: str, singer: str, confirm: Callable) -> Slide:
@@ -729,18 +752,26 @@ def choose(
     ]
     kept = []
     for n, c in enumerate(pool):
-        now, box, _ = best(c["found"], refs, match)
+        now, box, feat = best(c["found"], refs, match)
         others = [f for i, f in young if i != n]  # never a picture against its own face
-        then, box2, _ = best(c["found"], others, match) if len(others) >= 2 else (0.0, None, None)
+        then, box2, feat2 = (
+            best(c["found"], others, match) if len(others) >= 2 else (0.0, None, None)
+        )
         if now >= SAME or then >= ERA_SAME:
             c.update(face=box if now >= then else box2, score=max(now, then), now=now, then=then)
+            c["feat"] = feat if now >= then else feat2
             # A page that says the year may show today's face ("from 1978 to today").
             c["era"] = c["era"] and (not young or then > now + 0.15)
             kept.append(c)
     if sum(c["era"] for c in kept) >= 3:  # enough of the story's time: only those
         kept = [c for c in kept if c["era"]]
     kept.sort(key=lambda c: (c["era"], c["score"] > 0.5, c.get("pixels", 0)), reverse=True)
-    return kept[:want]
+    # Every photo a different one: the same photo comes from many sites, cropped or not.
+    chosen = []
+    for c in kept:
+        if all(match(c["feat"], d["feat"]) < ONE_PHOTO for d in chosen):
+            chosen.append(c)
+    return chosen[:want]
 
 
 # ---------------------------------------------------------------- drawing
@@ -1104,6 +1135,29 @@ def own_pictures(urls: list, web: Web, year: int | None, want: int) -> list[dict
     return pool[:want]
 
 
+def fit_slides(slides: list[Slide], room: int) -> None:
+    """Leave out kept slides until they take no more than `room` pages: the one taking the
+    most pages first (more of the story beats one long sentence), the latest of equals; a
+    sentence kept only as the one another points back to goes with it, and one pointing
+    back goes with the one it points to."""
+
+    def tidy() -> None:
+        for s in slides:
+            if s.kept and s.needs and not any(t.kept and t.quote == s.needs for t in slides):
+                s.kept, s.why = False, "it points back to a sentence left out"
+        for s in slides:
+            later = [t for t in slides if t.needs == s.quote]
+            if s.kept and later and not any(t.kept for t in later) and s.needs_only:
+                s.kept, s.why = False, "only there for a sentence left out"
+
+    tidy()
+    while sum(len(pieces(s.text, Look.words)) for s in slides if s.kept) > room:
+        kept = [s for s in slides if s.kept]
+        longest = max(reversed(kept), key=lambda s: len(pieces(s.text, Look.words)))
+        longest.kept, longest.why = False, "more than a carousel holds"
+        tidy()
+
+
 def make(
     singer: str,
     idea: str,
@@ -1139,24 +1193,26 @@ def make(
             # for each of them: a slide is one sentence.
             for quoted in sentences(picked["quote"]):
                 sentence = source_sentence(first["text"], quoted) or quoted
-                slide = Slide(slide_text(sentence), sentence)
-                if all(norm(slide.text) != norm(s.text) for s in out.slides):
-                    out.slides.append(slide)
+                told = [sentence]
+                while len(told) < 3 and before(first["text"], told[0]):
+                    told.insert(0, before(first["text"], told[0]))
+                for n, said in enumerate(told):
+                    slide = Slide(slide_text(said), said, needs=told[n - 1] if n else "")
+                    slide.needs_only = n < len(told) - 1
+                    if all(norm(slide.text) != norm(s.text) for s in out.slides):
+                        out.slides.append(slide)
     # In the article's order (the story's), whatever order the model gave them in.
     place_of = lambda s: first["text"].find(s.quote)  # noqa: E731
     out.slides.sort(key=lambda s: (place_of(s) < 0, place_of(s)))
     # Outside the model: searching for second sources takes minutes, and an open model
     # holds the GPU that videos wait for.
     progress("checking every slide against a second source")
-    room = MOST_SLIDES - 1  # the cover is one
-    for slide in out.slides:
-        takes = len(pieces(slide.text, Look.words))
-        if takes > room:  # not searched for: it wouldn't be shown
-            slide.why = "more than a carousel holds"
+    for slide in out.slides[: 2 * MOST_SLIDES]:
+        if slide.needs and not any(s.kept and s.quote == slide.needs for s in out.slides):
+            slide.why = "it points back to a sentence left out"
             continue
         check(slide, first["text"], second, singer, web.confirm)
-        if slide.kept:
-            room -= takes
+    fit_slides(out.slides, MOST_SLIDES - 1)  # the cover is one
     missing = sorted(
         n for n in names_numbers(out.cover) if n not in norm(first["text"]) or n not in norm(second)
     )
