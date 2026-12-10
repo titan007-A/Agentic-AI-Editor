@@ -181,11 +181,7 @@ export const PARTS_FIELDS: Field[] = [
   { path: "parts.color", label: "Color", kind: "color" },
   { path: "parts.outline", label: "Outline width", kind: "number", step: 0.5 },
   { path: "parts.outline_color", label: "Outline color", kind: "color" },
-  {
-    path: "parts.offset",
-    label: "Label at the bottom: px up from the picture's bottom",
-    kind: "number",
-  },
+  { path: "parts.offset", label: "Label at the bottom: px from the bottom", kind: "number" },
   { path: "parts.margin", label: "Texts in the corners: px from the corner", kind: "number" },
 ];
 
