@@ -670,7 +670,7 @@ def logo_found(monkeypatch):
         shown = [(max(start, 40.0), start + duration)]
         return [Watermark(x=8, y=6, width=60, height=20, spans=shown, windows=9)]
 
-    def confirmed(found, vision, video, settings, work_dir, progress, frame):
+    def confirmed(found, vision, video, settings, work_dir, progress, frame, *tall):
         assert vision is not None and work_dir.is_dir()
         return [m.model_copy(update={"confirmed": True}) for m in found]
 
