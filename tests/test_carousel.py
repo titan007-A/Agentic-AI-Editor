@@ -426,6 +426,32 @@ def test_a_sentence_that_points_back_comes_with_the_one_before_it():
     assert not carousel.before(" ".join(told), told[1])  # says it all itself
 
 
+def test_a_wikipedia_heading_is_never_a_sentence_nor_the_one_pointed_back_to():
+    told = [
+        "Nel 1989 sposa il tennista Bjorn Borg a Milano.",
+        "In seguito a questo matrimonio lei denuncia Borg per bigamia nel 2002.",
+    ]
+    # As Wikipedia's plain text has it: the heading on a line of its own.
+    text = f"{told[0]}\n\n=== Il matrimonio con il tennista Bjorn Borg ===\n{told[1]}"
+    assert carousel.sentences(text) == told
+    assert carousel.before(text, told[1]) == told[0]
+
+    class Last(Writer):
+        def chat_json(self, messages, schema, **kwargs):
+            got = super().chat_json(messages, schema, **kwargs)
+            if "slides" in got:
+                got["slides"] = [{"quote": told[1]}]
+            return got
+
+    class Short(Wiki):
+        def article(self, name, lang, title=None):
+            return super().article(name, lang, title) | {"text": text}
+
+    made = carousel.make("Anna Oxa", "x", "it", lambda: nullcontext(Last()), Short(), None)
+    assert [s.text for s in made.kept] == told
+    assert not any("=" in s.text for s in made.slides)
+
+
 def test_a_full_carousel_leaves_out_its_longest_sentence_first():
     def slide(text, **kw):
         s = carousel.Slide(text, text, kept=True, **kw)

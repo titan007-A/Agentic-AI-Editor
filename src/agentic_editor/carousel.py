@@ -249,9 +249,14 @@ def before(source: str, sentence: str) -> str:
     return told[n - 1] if n > 0 else ""
 
 
+# Wikipedia's plain text keeps its section headings as lines ("== Vita privata =="): never a
+# sentence, nor the one a sentence opening its section points back to.
+HEADING = re.compile(r"^[ \t]*=+[^\n]*=+[ \t]*$", re.MULTILINE)
+
+
 def sentences(source: str) -> list[str]:
     out = []
-    for piece in re.split(r"(?<=[.!?])[ \t]+|\n+", source):
+    for piece in re.split(r"(?<=[.!?])[ \t]+|\n+", HEADING.sub("", source)):
         piece = piece.strip()
         if not piece:
             continue
