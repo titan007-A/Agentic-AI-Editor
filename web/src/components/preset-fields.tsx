@@ -156,8 +156,7 @@ export const RETEXT_FIELDS: Field[] = [
 export const PARTS_SWITCH: Field[] = [
   {
     path: "parts.enabled",
-    label:
-      "Cut a long video into parts (all of it, in order: no trimming, cropping, captions or blur)",
+    label: "Cut a long video into parts (all of it, in order: no trimming, cropping or captions)",
     kind: "switch",
   },
 ];
@@ -183,6 +182,7 @@ export const PARTS_FIELDS: Field[] = [
   { path: "parts.outline_color", label: "Outline color", kind: "color" },
   { path: "parts.offset", label: "Label at the bottom: px from the bottom", kind: "number" },
   { path: "parts.margin", label: "Texts in the corners: px from the corner", kind: "number" },
+  { path: "parts.blur", label: "Blur logos and channel names in the video", kind: "switch" },
 ];
 
 export const SECTIONS: { title: string; fields: Field[] }[] = [

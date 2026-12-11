@@ -9,6 +9,7 @@ from PIL import Image, ImageChops
 from pydantic import ValidationError
 
 from agentic_editor import download, jobs, parts, pipeline
+from agentic_editor.analysis.watermarks import Watermark
 from agentic_editor.backends import Backends
 from agentic_editor.db import Job, Output, make_sessionmaker
 from agentic_editor.edl import EDL, Clip
@@ -24,6 +25,13 @@ needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs 
 # The wide preset parts were made with at first; still shipped for the jobs made with it.
 SHIPPED = ROOT / "presets" / "story-parts-16x9.yaml"
 VERTICAL = ROOT / "presets" / "story-parts-9x16.yaml"  # what the Parts tab makes now
+
+
+@pytest.fixture(autouse=True)
+def no_vision_model(monkeypatch):
+    """Parts blur the logos and channel names a vision model is sure of: in a test none is
+    there to be sure, so nothing is blurred, unless the test brings its own."""
+    monkeypatch.setattr(pipeline, "_reachable", lambda client: False)
 
 
 def talk(duration: float, step: float = 0.5) -> list[Word]:
@@ -620,3 +628,156 @@ def test_a_wide_video_comes_out_vertical_whole_and_unstretched(tmp_path, width, 
     assert y1 + 2 + bottom <= 1920 - compose.SAFE_BOTTOM
     inside = grey.crop((x0 + 4, y0 + 4, x1 - 4, y1 - 4)).point(lambda v: 255 if v > 245 else 0)
     assert inside.getbbox() is None  # no white lettering over the picture
+
+
+# Logos and channel names: blurred in every part (owner, 2026-12-11).
+
+
+def test_parts_blur_logos_by_default_though_the_rest_stays_off():
+    preset = load_preset(VERTICAL)
+    assert preset.parts.blur and not preset.watermarks.blur
+    # A parts preset saved before has the blur:false turning parts on wrote: it blurs too.
+    saved = Preset(
+        name="p", label="p", min_duration=1, max_duration=2, parts={"enabled": True},
+        watermarks={"blur": False, "strength": 18, "cut_text": True},
+    )  # fmt: skip
+    assert saved.parts.blur
+    off = Preset(name="p", label="p", min_duration=1, max_duration=2,
+                 parts={"enabled": True, "blur": False})  # fmt: skip
+    assert not off.parts.blur
+
+
+def test_where_a_mark_sits_in_words():
+    def at(x, y):
+        return pipeline.where(Watermark(x=x, y=y, width=100, height=40, spans=[], windows=1),
+                              (1920, 1080))  # fmt: skip
+
+    assert at(1780, 20) == "top right"
+    assert at(20, 1000) == "bottom left"
+    assert at(900, 20) == "top"
+    assert at(20, 500) == "left"
+    assert at(900, 500) == "in the middle"
+
+
+@pytest.fixture
+def logo_found(monkeypatch):
+    """A logo top left from 40 s on, which the vision model confirms; the stretches looked
+    at and the marks each part's render was given are kept."""
+    looked, given = [], {}
+
+    def detect(video, size, duration, ffmpeg_bin, start=0.0):
+        looked.append((round(start, 1), round(start + duration, 1)))
+        shown = [(max(start, 40.0), start + duration)]
+        return [Watermark(x=8, y=6, width=60, height=20, spans=shown, windows=9)]
+
+    def confirmed(found, vision, video, settings, work_dir, progress, frame):
+        assert vision is not None and work_dir.is_dir()
+        return [m.model_copy(update={"confirmed": True}) for m in found]
+
+    real = part_render.render
+
+    def render(video, sound, layer, dest, preset, backends, start, seconds, fps, marks=None):
+        given[dest.stem] = marks
+        real(video, sound, layer, dest, preset, backends, start, seconds, fps, marks)
+
+    monkeypatch.setattr(pipeline.watermarks, "detect", detect)
+    monkeypatch.setattr(pipeline, "_reachable", lambda client: True)
+    monkeypatch.setattr(pipeline, "confirmed_watermarks", confirmed)
+    monkeypatch.setattr(part_render, "render", render)
+    return looked, given
+
+
+@needs_ffmpeg
+def test_each_part_blurs_the_logos_shown_in_it(long_video, tmp_path, logo_found):
+    looked, given = logo_found
+    result = make(long_video, tmp_path)
+    assert looked == [(0.0, 100.0)]  # the whole video, once, for every part
+    assert not given["story-part-01"]  # the logo comes on in part 2
+    assert [len(given[f"story-part-0{n}"]) for n in (2, 3)] == [1, 1]
+    first, second, third = result.outputs
+    assert "blurred the logo or name top left" in second.edl.decisions
+    assert not any("blurred" in d for d in first.edl.decisions)
+    assert all(o.confidence == 1.0 and not o.doubts for o in result.outputs)
+
+    # A part made again looks at its own stretch, and only once.
+    make(long_video, tmp_path, "part: 3", "run2")
+    make(long_video, tmp_path, "part: 3", "run3")
+    assert looked[1:] == [(round(third.edl.clips[0].start, 1), 100.0)]
+
+
+@needs_ffmpeg
+def test_asked_to_blur_a_logo_a_part_has_nothing_to_flag(long_video, tmp_path, logo_found):
+    result = make(long_video, tmp_path, "logo blur kar do")
+    first, second, _ = result.outputs
+    assert not any("aren't applied" in d for o in result.outputs for d in o.doubts)
+    assert second.confidence == 1.0 and not second.doubts
+    # Part 1 has no logo to blur: said, as it was asked for.
+    assert first.doubts == ["asked to blur a logo or name, but none was found in part 1"]
+    assert any("nothing else in the instructions" in d for d in second.edl.decisions)
+    other = make(long_video, tmp_path, "make it warmer", "run2")
+    assert all("aren't applied" in o.doubts[0] for o in other.outputs)
+
+
+@needs_ffmpeg
+def test_a_part_is_made_when_logos_cant_be_looked_for(long_video, tmp_path, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("ffmpeg went away")
+
+    monkeypatch.setattr(pipeline.watermarks, "detect", broken)
+    result = make(long_video, tmp_path)
+    assert len(result.outputs) == 3 and not result.failures
+    assert all("couldn't be looked for" in o.doubts[0] for o in result.outputs)
+
+
+@needs_ffmpeg
+def test_parts_with_the_blur_off_look_for_nothing(long_video, tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline, "part_marks", lambda *a: pytest.fail("looked for logos"))
+    settings = Settings(media_dir=tmp_path / "media")
+    (tmp_path / "cache").mkdir()
+    off = small().model_copy(update={"parts": small().parts.model_copy(update={"blur": False})})
+    result = pipeline.edit(
+        long_video, tmp_path / "cache", [off], settings, Backends("cpu", "cpu", "x264", "h264"),
+        "blur the logo", lambda *a: None, "run1",
+    )  # fmt: skip
+    assert all("aren't applied" in o.doubts[0] for o in result.outputs)
+
+
+@needs_ffmpeg
+def test_the_blur_covers_the_mark_only_while_it_shows(tmp_path):
+    # A sharp checkerboard top left on grey, which a blur turns to an even grey.
+    picture = Image.new("L", (320, 180), 128)
+    for y in range(0, 48, 4):
+        for x in range(0, 64, 4):
+            picture.paste(255 if (x + y) // 4 % 2 else 0, (x, y, x + 4, y + 4))
+    picture.convert("RGB").save(tmp_path / "board.png")
+    video = tmp_path / "board.mp4"
+    subprocess.run(
+        [get_settings().ffmpeg_bin, "-v", "error", "-y", "-loop", "1", "-i",
+         str(tmp_path / "board.png"), "-t", "4", "-r", "25", "-c:v", "libx264", "-preset",
+         "ultrafast", "-crf", "10", "-pix_fmt", "yuv444p", str(video)],
+        check=True,
+    )  # fmt: skip
+    preset = small()
+    settings = Settings(media_dir=tmp_path / "media")
+    layer, _ = part_render.overlay(preset, 1, 2, settings, tmp_path / "layer.png")
+    mark = Watermark(x=0, y=0, width=64, height=48, spans=[(2.0, 3.0)], windows=3)
+    dest = tmp_path / "part.mp4"
+    part_render.render(video, None, layer, dest, preset, Backends("cpu", "cpu", "x264", "h264"),
+                       1.0, 3.0, 25, [mark])  # fmt: skip
+
+    def spread_at(seconds: float) -> float:
+        still = tmp_path / f"at-{seconds}.png"
+        subprocess.run(
+            [get_settings().ffmpeg_bin, "-v", "error", "-y", "-ss", str(seconds), "-i",
+             str(dest), "-frames:v", "1", str(still)],
+            check=True,
+        )  # fmt: skip
+        with Image.open(still) as frame:
+            # The board's corner, as the 640x360 frame shows it (twice the size).
+            corner = frame.convert("L").crop((16, 16, 112, 80))
+            low, high = corner.getextrema()
+            return high - low
+
+    # The part starts 1 s in: the mark shows from 1.0 to 2.0 s of it.
+    assert spread_at(0.4) > 150 and spread_at(2.6) > 150
+    assert spread_at(1.5) < 60

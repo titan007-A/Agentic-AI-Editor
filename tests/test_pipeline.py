@@ -396,6 +396,33 @@ def test_a_box_bigger_than_a_watermark_is_never_blurred_whatever_the_model_says(
     assert [(m.x, m.width) for m in kept] == [(500, 180)] and len(asked) == 1
 
 
+def test_a_channel_badge_in_a_corner_may_be_taller_where_parts_allow_it(tmp_path, monkeypatch):
+    from agentic_editor.analysis import watermarks
+    from agentic_editor.analysis.watermarks import Watermark
+
+    def confirm(vision, video, marks, *args):
+        return [m.model_copy(update={"confirmed": True}) for m in marks]
+
+    monkeypatch.setattr(watermarks, "confirm", confirm)
+    vision = type("V", (), {"model": "m:4b"})()
+    settings = type("S", (), {"ffmpeg_bin": "ffmpeg"})()
+    # Saphia Drama's round badge, 142x134 at the top right of 1280x720: 19% of the height.
+    badge = Watermark(x=1136, y=0, width=142, height=134, spans=[(0, 300)], windows=598)
+    # As tall, but in the middle of the left edge: no corner, so maybe a piece of the scene.
+    side = badge.model_copy(update={"x": 0, "y": 300})
+
+    def kept(folder, *corner_height):
+        (tmp_path / folder).mkdir()
+        found = pipeline.confirmed_watermarks(
+            [badge, side], vision, tmp_path / "v.mp4", settings, tmp_path / folder,
+            lambda *a: None, (1280, 720), *corner_height,
+        )  # fmt: skip
+        return [(m.x, m.y) for m in found]
+
+    assert kept("edits") == []
+    assert kept("parts", pipeline.CORNER_HEIGHT) == [(1136, 0)]
+
+
 def test_a_failed_vision_answer_is_asked_again_next_time(monkeypatch, tmp_path, make_analysis):
     import json
 
