@@ -135,8 +135,10 @@ def test_marks_found_in_a_stretch_carry_the_videos_own_times(monkeypatch):
     ((a, b),) = mark.spans
     assert 307.0 <= a <= 308.5 and b == 320.0
     assert 308.0 <= mark.seen_at <= 320.0
-    (whole,) = watermarks.detect("v.mp4", (1920, 1080), 20.0, "ffmpeg")
-    assert asked[-1] == (0.0, None) and whole.spans[0][1] == 20.0
+    # From the start too only those seconds: the first part of a 47-minute video had the
+    # whole of it read, and its marks' times ran past the part's end.
+    (first,) = watermarks.detect("v.mp4", (1920, 1080), 20.0, "ffmpeg")
+    assert asked[-1] == (0.0, 20.0) and first.spans[0][1] == 20.0
 
 
 def test_a_logo_read_wider_through_still_shots_is_blurred_at_its_own_width():

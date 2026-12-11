@@ -520,15 +520,14 @@ def detect(
     start: float = 0.0,
 ) -> list[Watermark]:
     """Candidate overlays in the `duration` seconds of the video from `start`, their spans
-    in the video's own time."""
-    if start <= 0:
-        return find(lambda: sample_frames(video, ffmpeg_bin), source_size, duration)
+    in the video's own time. Only those seconds are read: a part at the start of a long
+    video once had the whole video read, twice."""
     found = find(
         lambda: sample_frames(video, ffmpeg_bin, start=start, seconds=duration),
         source_size,
         duration,
     )
-    return [later(m, start) for m in found]
+    return [later(m, start) for m in found] if start > 0 else found
 
 
 def later(mark: Watermark, by: float) -> Watermark:
