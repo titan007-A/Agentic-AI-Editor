@@ -119,3 +119,54 @@ def test_spans_bridge_a_single_missing_window():
     assert spans([0, 4, 12, 16, 32], 4.0, 40.0) == [(0.0, 20.0), (32.0, 36.0)]
     assert spans([0, 1, 2, 4, 5, 9], 4.0, 40.0, step=1.0) == [(0.0, 13.0)]
     assert spans([0, 0.5, 2.5, 6.0], 1.5, 40.0, step=0.5) == [(0.0, 4.0), (6.0, 7.5)]
+
+
+def test_marks_found_in_a_stretch_carry_the_videos_own_times(monkeypatch):
+    asked = []
+
+    def sampled(video, ffmpeg_bin, start=0.0, seconds=None):
+        asked.append((start, seconds))
+        return frames(20, lambda t: (10, 20) if t >= 8 else None)
+
+    monkeypatch.setattr(watermarks, "sample_frames", sampled)
+    (mark,) = watermarks.detect("v.mp4", (1920, 1080), 20.0, "ffmpeg", start=300.0)
+    # Read from the stretch alone, twice (find looks at the frames twice).
+    assert asked == [(300.0, 20.0), (300.0, 20.0)]
+    ((a, b),) = mark.spans
+    assert 307.0 <= a <= 308.5 and b == 320.0
+    assert 308.0 <= mark.seen_at <= 320.0
+    (whole,) = watermarks.detect("v.mp4", (1920, 1080), 20.0, "ffmpeg")
+    assert asked[-1] == (0.0, None) and whole.spans[0][1] == 20.0
+
+
+def test_a_logo_read_wider_through_still_shots_is_blurred_at_its_own_width():
+    from agentic_editor.analysis.watermarks import Part, steadied
+
+    # Most of the time at its own width; now and then the still scene beside it read as
+    # more of its lettering (a long video's corner logo had 84 such readings).
+    logo = Watermark(
+        x=928, y=0, width=350, height=134, spans=[(0.0, 300.0)], windows=598,
+        parts=[
+            Part(x=1136, width=142, spans=[(0.0, 120.0), (150.0, 220.0)]),
+            Part(x=1016, width=262, spans=[(120.0, 150.0)]),
+            Part(x=928, width=350, spans=[(220.0, 230.0)]),
+            Part(x=1094, width=186, spans=[(230.0, 300.0)]),
+        ],
+    )  # fmt: skip
+    one = steadied(logo)
+    assert (one.x, one.width, one.parts, one.spans) == (1136, 142, [], [(0.0, 300.0)])
+    # Burnt-in lyrics: a line of each width in turn, none for half the time.
+    lyrics = Watermark(
+        x=100, y=600, width=900, height=60, spans=[(0.0, 30.0)], windows=30,
+        parts=[
+            Part(x=300, width=500, spans=[(0.0, 10.0)]),
+            Part(x=100, width=900, spans=[(10.0, 20.0)]),
+            Part(x=200, width=700, spans=[(20.0, 30.0)]),
+        ],
+    )  # fmt: skip
+    assert steadied(lyrics) == lyrics
+    # One width most of the time, but a reading elsewhere that doesn't hold it: left alone.
+    moved = logo.model_copy(
+        update={"parts": [*logo.parts, Part(x=100, width=150, spans=[(0.0, 5.0)])]}
+    )
+    assert steadied(moved) == moved
