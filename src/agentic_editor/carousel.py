@@ -560,22 +560,32 @@ class Web:
         music, or nothing. A picture of someone else is left out later, by its face."""
         found = []
         if self.serper_key:
+            failed = "no answer"
             try:
                 r = self.http.post(
                     "https://google.serper.dev/images",
                     json={"q": query, "num": 40},
                     headers={"X-API-KEY": self.serper_key},
                 )
-                found += [
-                    {
-                        "url": i.get("imageUrl", ""),
-                        "page": i.get("link", ""),
-                        "title": i.get("title", ""),
-                    }
-                    for i in r.json().get("images", [])
-                ]
-            except (httpx.HTTPError, ValueError, AttributeError):
-                pass
+                failed = f"HTTP {r.status_code}"
+                if r.status_code == 200:
+                    found += [
+                        {
+                            "url": i.get("imageUrl", ""),
+                            "page": i.get("link", ""),
+                            "title": i.get("title", ""),
+                        }
+                        for i in r.json().get("images", [])
+                    ]
+                    failed = ""
+            except httpx.HTTPError as exc:
+                failed = type(exc).__name__  # a timeout, no connection
+            except (ValueError, AttributeError):
+                failed += ", not serper's JSON"
+            if failed:
+                # A wrong or used-up key (401, 403, 429) shows in the server's log; the key
+                # itself never does.
+                log.warning("serper.dev's image search failed (%s): Bing's only", failed)
         try:
             r = self.http.get(
                 "https://www.bing.com/images/async",

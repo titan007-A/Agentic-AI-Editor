@@ -482,6 +482,8 @@ def test_the_image_search_is_google_s_with_a_key_and_bing_s_always():
         return 'm="' + h.escape(j.dumps({"murl": url, "purl": page, "t": "b"})) + '"'
 
     class Answer:
+        status_code = 200
+
         def __init__(self, text="", data=None):
             self.text, self.data = text, data
 
@@ -524,3 +526,44 @@ def test_the_image_search_is_google_s_with_a_key_and_bing_s_always():
     keyless.http = Http()
     assert [f["url"] for f in keyless.images("Anna Oxa")] == ["https://b/1.jpg", "https://g/1.jpg"]
     assert keyless.http.posted == 0  # no key (the Mac): Bing's only, as before
+
+
+def test_a_failed_google_image_search_says_why_in_the_log_and_bing_s_is_used(caplog):
+    import html as h
+    import json as j
+
+    import httpx
+
+    bing = 'm="' + h.escape(j.dumps({"murl": "https://b/1.jpg", "purl": "https://blog/b"})) + '"'
+
+    def web(serper):
+        sent = []
+
+        def answer(request):
+            sent.append((request.url.host, request.headers.get("x-api-key")))
+            if request.url.host == "google.serper.dev":
+                return serper(request)
+            return httpx.Response(200, text=bing)
+
+        return carousel.Web(httpx.MockTransport(answer), serper_key="SECRET-KEY"), sent
+
+    def timeout(request):
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    cases = {
+        "HTTP 401": lambda r: httpx.Response(401, json={"message": "Unauthorized."}),
+        "HTTP 403": lambda r: httpx.Response(403, json={"message": "Forbidden"}),
+        "HTTP 429": lambda r: httpx.Response(429, json={"message": "Too many requests"}),
+        "HTTP 502": lambda r: httpx.Response(502, text="<html>Bad gateway</html>"),
+        "HTTP 200, not serper's JSON": lambda r: httpx.Response(200, text="<html>"),
+        "ReadTimeout": timeout,
+    }
+    for why, serper in cases.items():
+        caplog.clear()
+        searcher, sent = web(serper)
+        assert [f["url"] for f in searcher.images("Anna Oxa")] == ["https://b/1.jpg"]
+        warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+        assert warned == [f"serper.dev's image search failed ({why}): Bing's only"]
+        assert "SECRET-KEY" not in caplog.text
+        # The key goes to serper.dev only.
+        assert sent == [("google.serper.dev", "SECRET-KEY"), ("www.bing.com", None)]
