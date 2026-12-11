@@ -172,3 +172,21 @@ def test_a_logo_read_wider_through_still_shots_is_blurred_at_its_own_width():
         update={"parts": [*logo.parts, Part(x=100, width=150, spans=[(0.0, 5.0)])]}
     )
     assert steadied(moved) == moved
+    # Its own width for 45% of the time, each still shot's wider reading far less: still
+    # the logo (a drama channel's badge, 70 s of 126 s, the next width 24 s).
+    badge = Watermark(
+        x=1524, y=0, width=396, height=184, spans=[(0.0, 100.0)], windows=200,
+        parts=[
+            Part(x=1736, width=184, spans=[(0.0, 45.0)]),
+            Part(x=1700, width=220, spans=[(45.0, 65.0)]),
+            Part(x=1668, width=252, spans=[(65.0, 85.0)]),
+            Part(x=1524, width=396, spans=[(85.0, 100.0)]),
+        ],
+    )  # fmt: skip
+    assert (steadied(badge).x, steadied(badge).width) == (1736, 184)
+    # Lyrics with one line a little longer than the rest still change width: left alone.
+    longer = lyrics.model_copy(
+        update={"parts": [lyrics.parts[0].model_copy(update={"spans": [(0.0, 13.0)]}),
+                          *lyrics.parts[1:]]}
+    )  # fmt: skip
+    assert steadied(longer) == longer

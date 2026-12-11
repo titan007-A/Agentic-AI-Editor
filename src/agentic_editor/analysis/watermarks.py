@@ -31,7 +31,7 @@ WINDOW_STEP = 1.0  # seconds between window starts
 # fraction of a second of each jump.
 PRESENCE_SECONDS = 1.5
 # Bump when detection changes, so cached candidates from the old detector aren't reused.
-VERSION = 6
+VERSION = 7
 # Bump when the overlay check changes: candidates stay, their verdicts are asked again.
 CHECKS_VERSION = 2
 
@@ -299,6 +299,22 @@ def windows_of(
 
 
 REACH = 2.5  # times the box's width lettering may run to: further is scenery, not words
+# Of the windows a mark was found in, the share its strokes must show in to count as its
+# extent: scene edges that touched it in a few windows were joined to its box, while a
+# second line of text shown a fifth of the time or more still is the mark.
+EXTENT_SHARE = 0.2
+
+
+def fitted(box: Box, seen: np.ndarray) -> Box:
+    """The part of a track's box its strokes cover, `seen` being how often each pixel of the
+    box was a stroke. A badge in a corner came out 2.7 times its width and half again its
+    height from edges of the scene beside it, too big to be blurred."""
+    strokes = seen >= EXTENT_SHARE
+    if not strokes.any():
+        return box
+    rows, cols = np.flatnonzero(strokes.any(axis=1)), np.flatnonzero(strokes.any(axis=0))
+    x0, y0 = box[0], box[1]
+    return (x0 + int(cols[0]), y0 + int(rows[0]), x0 + int(cols[-1]) + 1, y0 + int(rows[-1]) + 1)
 
 
 def lettering(strip: np.ndarray, x0: int, x1: int) -> tuple[int, int]:
@@ -401,29 +417,32 @@ def find(
         ]
         if not inside:
             continue
-        reference = np.mean([boxes[k] >= PERSISTENT_SHARE for k in inside], axis=0) >= 0.5
+        seen = np.mean([boxes[k] >= PERSISTENT_SHARE for k in inside], axis=0)
+        reference = seen >= 0.5
         if a_line(reference):
             continue
+        box = fitted(t.box, seen)
         windows = [k for k, share in enumerate(boxes) if present(share, reference)]
         if len(windows) * (1 / sample_fps) < min(window_seconds, duration / 2):
             continue  # its pattern doesn't really stand out: scenery, not an overlay
         clearest = max(windows, key=lambda k: contrast(boxes[k], reference))
         # Lettering wider than the box in some windows (a longer lyric line): each stretch
         # of one width becomes a part, blurred at that width.
-        reach = [lettering(strips[k], t.box[0], t.box[2]) for k in windows]
+        rows = slice(box[1] - t.box[1], box[3] - t.box[1])
+        reach = [lettering(strips[k][rows], box[0], box[2]) for k in windows]
         groups = widths(windows, reach, max(6, round(0.04 * sample_width)))
-        left = min(min(a for a, _ in reach), t.box[0])
-        right = max(max(b for _, b in reach), t.box[2])
-        x0, y0, x1, y1 = (round(v * scale) for v in (left, t.box[1], right, t.box[3]))
+        left = min(min(a for a, _ in reach), box[0])
+        right = max(max(b for _, b in reach), box[2])
+        x0, y0, x1, y1 = (round(v * scale) for v in (left, box[1], right, box[3]))
         # Padding follows the shorter side, the text height for a handle: padded by its
         # length, it takes in so much scene that the vision model no longer sees an overlay.
-        # The found box already runs past the letters, so an eighth of it covers their
-        # anti-aliased edges; more blurs a visible band of scene around the mark.
-        pad = max(4, round(min(0.125 * min(x1 - x0, y1 - y0), 0.015 * source_size[0])))
+        # The box ends where the strokes do, so a quarter of it covers their anti-aliased
+        # edges; more blurs a visible band of scene around the mark.
+        pad = max(4, round(min(0.25 * min(x1 - x0, y1 - y0), 0.015 * source_size[0])))
         x0, y0 = max(0, x0 - pad), max(0, y0 - pad)
         x1, y1 = min(source_size[0], x1 + pad), min(source_size[1], y1 + pad)
         parts = []
-        if len(groups) > 1 or (left, right) != (t.box[0], t.box[2]):
+        if len(groups) > 1 or (left, right) != (box[0], box[2]):
             for members, (a, b) in groups:
                 px0 = max(0, round(a * scale) - pad)
                 px1 = min(source_size[0], round(b * scale) + pad)
@@ -457,21 +476,27 @@ def find(
 # A mark at one width for this share of its time is one logo, its wider readings the
 # still scene beside it (lettering() carries on along steady edges while the picture holds).
 STEADY_SHARE = 0.5
+# Or this many times as long as any other width: still shots read a logo wider at a new
+# width each time, so its own width can win clearly while holding less than half.
+STEADY_LEAD = 2.0
 STEADY_COVER = 0.9  # of the logo's width that every wider reading holds
 
 
 def steadied(mark: Watermark) -> Watermark:
-    """A mark whose lettering keeps one width most of the time, as a logo's does, as one box
-    at that width all the time it shows. A long video's still shots gave a corner logo 84
-    readings up to 2.5 times as wide, and their sum was too big to be blurred. Marks of
-    changing width (lyrics, one line after another) are left as they are."""
+    """A mark whose lettering keeps one width most of the time, or clearly longer than any
+    other, as a logo's does, as one box at that width all the time it shows. A long video's
+    still shots gave a corner logo 84 readings up to 2.5 times as wide, and their sum was
+    too big to be blurred. Marks of changing width (lyrics, one line after another) are left
+    as they are."""
     if len(mark.parts) < 2:
         return mark
     time: dict[tuple[int, int], float] = {}
     for p in mark.parts:
         time[p.x, p.width] = time.get((p.x, p.width), 0.0) + sum(b - a for a, b in p.spans)
-    (x, width), most = max(time.items(), key=lambda item: item[1])
-    if width <= 0 or most < STEADY_SHARE * sum(b - a for a, b in mark.spans):
+    ranked = sorted(time.items(), key=lambda item: item[1], reverse=True)
+    (x, width), most = ranked[0]
+    shown = sum(b - a for a, b in mark.spans)
+    if width <= 0 or (most < STEADY_SHARE * shown and most < STEADY_LEAD * ranked[1][1]):
         return mark
     held = (min(p.x + p.width, x + width) - max(p.x, x) for p in mark.parts)
     if any(h < STEADY_COVER * width for h in held):
