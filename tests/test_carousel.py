@@ -360,6 +360,49 @@ def test_a_subject_that_is_not_a_person_gets_its_article_s_own_pictures():
     assert got[0]["era"] and got[0]["face"] is None
 
 
+def test_a_band_s_photos_go_by_faces_and_only_a_ship_s_are_its_article_s_own():
+    class Faceless:
+        def find(self, img):
+            return []
+
+        def match(self, a, b):
+            return 0.0
+
+    class Subject(Wiki):
+        """Wikidata's answers: a human or not, and which items are singers or bands."""
+
+        def __init__(self, qid, human, musicians):
+            self.qid, self.human, self.known = qid, human, musicians
+
+        def article(self, name, lang, title=None):
+            return super().article(name, lang, title) | {"qid": self.qid}
+
+        def is_person(self, qid):
+            return self.human
+
+        def musicians(self, qids):
+            return self.known
+
+        def portraits(self, name, qid):
+            return []
+
+        def article_pictures(self, title, lang):
+            return []
+
+    def photos_by(web):
+        said = []
+        writer = lambda: nullcontext(Writer())  # noqa: E731
+        carousel.make("Pooh", "x", "it", writer, web, Faceless(), said.append)
+        return [m for m in said if "photos" in m]
+
+    by_face, own = ["finding photos with the singer's face"], ["taking the article's own photos"]
+    # A band (P31 musical group) isn't a human, but is one of the page's singers.
+    assert photos_by(Subject("Q1242174", False, {"Q1242174"})) == by_face
+    assert photos_by(Subject("Q1146037", False, set())) == own  # a ship
+    assert photos_by(Subject("Q1146037", False, None)) == by_face  # Wikidata didn't answer
+    assert photos_by(Subject("Q201392", True, set())) == by_face  # a singer
+
+
 def test_a_sentence_that_points_back_comes_with_the_one_before_it():
     told = [
         "Nel 1989 sposa il tennista Bjorn Borg a Milano.",

@@ -34,9 +34,10 @@ The photos:
   near the story's, with one main face that half-matches today's, and that agree with two
   or more others of them, are the singer then; a picture is then kept by today's face or by
   that one, and pictures of the story's time come first.
-- A subject Wikidata doesn't call a human (a ship, a battle, an ocean) has no face to check
-  a search's pictures by: its photos are its Wikipedia article's own and Commons files with
-  its name, the story's year first. A person's are those too when big enough, as well as
+- A subject Wikidata calls neither a human nor a singer or band (a ship, a battle, an
+  ocean) has no face to check a search's pictures by: its photos are its Wikipedia
+  article's own and Commons files with its name, the story's year first. A band's go by
+  its members' faces, as a singer's do. A person's are those too when big enough, as well as
   the search's (an image search can answer with someone else's pictures altogether).
 - Stock libraries (Alamy, Getty...) are left out too: their previews carry watermarks. When
   three or more pictures are of the story's time, only those are used.
@@ -477,6 +478,16 @@ class Web:
             ((c.get("mainsnak", {}).get("datavalue") or {}).get("value") or {}).get("id") == "Q5"
             for c in claims
         )
+
+    def by_face(self, qid: str | None) -> bool:
+        """Whether the subject's photos are chosen by a face: a person's, and a singer's or
+        a band's (musicians) as before any subject could have a carousel. A band isn't a
+        human to Wikidata, but its name alone finds other things' pictures ("Pooh": Winnie
+        the Pooh; "Queen": Queen Elizabeth). Without an answer, by a face."""
+        if self.is_person(qid):
+            return True
+        known = self.musicians([qid])
+        return known is None or qid in known
 
     def article_pictures(self, title: str, lang: str) -> list[str]:
         """The pictures in a Wikipedia article (no drawings: SVGs, flags, icons, maps)."""
@@ -1259,7 +1270,7 @@ def make(
         "\n\n" + ASK.get(lang, ASK["en"]) if kept else ""
     )
 
-    if faces is not None and kept and not web.is_person(first.get("qid")):
+    if faces is not None and kept and not web.by_face(first.get("qid")):
         progress("taking the article's own photos")
         out.photos = own_pictures(
             [
