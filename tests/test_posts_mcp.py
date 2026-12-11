@@ -221,7 +221,7 @@ def test_claude_asks_for_story_ideas_and_a_failed_post_says_why(tab, monkeypatch
                     "why": "a 16-year-old nobody knew came second",
                 }
             ]
-            assert "Spanish music" in tab.writer.asked[-1]
+            assert "page in Spanish" in tab.writer.asked[-1]
             assert "create_story_post" in found["next"]
             # Refused where the web page refuses.
             assert "choose a page, or name at least one singer" in await refused(

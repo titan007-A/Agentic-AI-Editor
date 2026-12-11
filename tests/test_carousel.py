@@ -105,27 +105,36 @@ def picture(title, *faces, page="https://news.example/x"):
 
 
 def test_the_singer_of_the_story_s_year_is_learnt_from_pictures_that_say_it():
+    # Five numbers a face: the singer now, at 17 in four photos (each a little different,
+    # as photos are), and someone else.
+    now, other = unit(1, 0, 0, 0, 0), unit(0, 0, 0, 0, 1)
+    a, b = unit(0.35, 1, 0.5, 0, 0), unit(0.35, 1, -0.5, 0, 0)
+    c, d = unit(0.35, 1, 0, 0.5, 0), unit(0.35, 1, 0, -0.5, 0)
     pool = [
-        picture("Anna Oxa a Sanremo 1978", YOUNG + np.float32([0, 0, 0.02])),
-        picture("Anna Oxa nel 1979, Festivalbar", YOUNG + np.float32([0.02, 0, 0])),
-        picture("Anna Oxa, 1977", YOUNG),
-        picture("Un'emozione da poco", YOUNG),  # no year: kept by the young face
-        picture("Anna Oxa a Sanremo 2023", TODAY),  # today's face: kept, after those
-        picture("Dal 1978 a oggi: i look", TODAY),  # says 1978, shows today's face
-        picture("Matia Bazar 1978", OTHER),  # someone else of that year: never
+        picture("Anna Oxa a Sanremo 1978", a),
+        picture("Anna Oxa nel 1979, Festivalbar", b),
+        picture("Anna Oxa, 1977", c),
+        picture("Un'emozione da poco", d),  # no year: kept by the young face
+        picture("Anna Oxa a Sanremo 2023", now),  # today's face: kept, after those
+        picture("Dal 1978 a oggi: i look", now),  # says 1978, shows today's face
+        picture("Matia Bazar 1978", other),  # someone else of that year: never
     ]
     # Three pictures of then: only those ("from 1978 to today" isn't of then, for its face
     # is today's).
-    kept = carousel.choose(pool, [TODAY], cosine, 1978, want=10)
+    kept = carousel.choose(pool, [now], cosine, 1978, want=10)
     assert sorted(c["title"] for c in kept) == [
         "Anna Oxa a Sanremo 1978",
         "Anna Oxa nel 1979, Festivalbar",
         "Anna Oxa, 1977",
     ]
+    # The same photo from another site (the same face, a hair off) is shown once.
+    copy = picture("Anna Oxa 1978 foto", a + np.float32([0, 0, 0, 0, 0.01]), page="https://b/y")
+    again = carousel.choose([*pool, copy], [now], cosine, 1978, want=10)
+    assert len(again) == 3
     # Without pictures that say the year, the young face is never learnt: today's only.
     alone = carousel.choose(
-        [picture("Anna Oxa", YOUNG), picture("Anna Oxa oggi", TODAY)],
-        [TODAY],
+        [picture("Anna Oxa", a), picture("Anna Oxa oggi", now)],
+        [now],
         cosine,
         1978,
         want=10,
@@ -207,7 +216,7 @@ def test_a_carousel_is_the_checked_sentences_and_its_caption_is_too(tmp_path):
     assert "source sentence: Nel 1989 vince il Festival con Ti lascerò." in review
     assert "doosra source: https://www.rai.it/x" in review
     assert "Anna Oxa suonava la chitarra" in review  # left out, and said why
-    assert "none with the singer's face" in review
+    assert "none found: add your own" in review
 
 
 def test_slides_come_in_the_article_s_order_and_no_more_than_a_carousel_holds():
@@ -230,6 +239,24 @@ def test_slides_come_in_the_article_s_order_and_no_more_than_a_carousel_holds():
     made = carousel.make("Anna Oxa", "x", "it", lambda: nullcontext(Backwards()), Long(), None)
     assert [s.text for s in made.kept] == told[: carousel.MOST_SLIDES - 1]
     assert {s.why for s in made.slides if not s.kept} == {"more than a carousel holds"}
+
+
+def test_a_quote_of_a_whole_paragraph_is_a_slide_for_each_sentence():
+    told = [f"Nel {1970 + n} canta la canzone numero {n} al Festival." for n in range(3)]
+
+    class Paragraph(Writer):
+        def chat_json(self, messages, schema, **kwargs):
+            got = super().chat_json(messages, schema, **kwargs)
+            if "slides" in got:
+                got["slides"] = [{"quote": " ".join(told)}]
+            return got
+
+    class Short(Wiki):
+        def article(self, name, lang, title=None):
+            return super().article(name, lang, title) | {"text": " ".join(told)}
+
+    made = carousel.make("Anna Oxa", "x", "it", lambda: nullcontext(Paragraph()), Short(), None)
+    assert [s.text for s in made.kept] == told
 
 
 def test_a_year_near_the_story_s_counts_and_one_far_from_it_doesn_t():
@@ -302,3 +329,241 @@ def test_the_model_reads_the_part_of_a_long_article_the_story_is_in():
     read = carousel.about(article, "la diceria che portasse sfortuna, Sanremo 1989", "Mia Martini")
     assert read.startswith(lead) and rumour in read and len(read) <= 10000
     assert carousel.about("short", "x", "y") == "short"
+
+
+def test_a_short_form_with_a_full_stop_does_not_end_a_sentence():
+    text = "In America lo chiamano Mr. Volare, e il disco resta primo. Poi torna in Italia."
+    assert carousel.sentences(text) == [
+        "In America lo chiamano Mr. Volare, e il disco resta primo.",
+        "Poi torna in Italia.",
+    ]
+
+
+def test_a_subject_that_is_not_a_person_gets_its_article_s_own_pictures():
+    import numpy as np
+
+    class Pictures:
+        def picture(self, url, smallest=500):
+            if "small" in url:
+                return None
+            return np.zeros((800, 1200 if "1945" in url else 600, 3), np.uint8)
+
+    urls = [
+        "https://upload.wikimedia.org/a/USS_Indianapolis_1937.jpg",
+        "https://upload.wikimedia.org/thumb/a/USS_Indianapolis_1937.jpg/1200px-USS_Indianapolis_1937.jpg",
+        "https://upload.wikimedia.org/a/small_icon.jpg",
+        "https://upload.wikimedia.org/a/Survivors_1945.jpg",
+        None,
+    ]
+    got = carousel.own_pictures(urls, Pictures(), 1945, 5)
+    assert [p["title"] for p in got] == ["survivors_1945.jpg", "uss_indianapolis_1937.jpg"]
+    assert got[0]["era"] and got[0]["face"] is None
+
+
+def test_a_band_s_photos_go_by_faces_and_only_a_ship_s_are_its_article_s_own():
+    class Faceless:
+        def find(self, img):
+            return []
+
+        def match(self, a, b):
+            return 0.0
+
+    class Subject(Wiki):
+        """Wikidata's answers: a human or not, and which items are singers or bands."""
+
+        def __init__(self, qid, human, musicians):
+            self.qid, self.human, self.known = qid, human, musicians
+
+        def article(self, name, lang, title=None):
+            return super().article(name, lang, title) | {"qid": self.qid}
+
+        def is_person(self, qid):
+            return self.human
+
+        def musicians(self, qids):
+            return self.known
+
+        def portraits(self, name, qid):
+            return []
+
+        def article_pictures(self, title, lang):
+            return []
+
+    def photos_by(web):
+        said = []
+        writer = lambda: nullcontext(Writer())  # noqa: E731
+        carousel.make("Pooh", "x", "it", writer, web, Faceless(), said.append)
+        return [m for m in said if "photos" in m]
+
+    by_face, own = ["finding photos with the singer's face"], ["taking the article's own photos"]
+    # A band (P31 musical group) isn't a human, but is one of the page's singers.
+    assert photos_by(Subject("Q1242174", False, {"Q1242174"})) == by_face
+    assert photos_by(Subject("Q1146037", False, set())) == own  # a ship
+    assert photos_by(Subject("Q1146037", False, None)) == by_face  # Wikidata didn't answer
+    assert photos_by(Subject("Q201392", True, set())) == by_face  # a singer
+
+
+def test_a_sentence_that_points_back_comes_with_the_one_before_it():
+    told = [
+        "Nel 1989 sposa il tennista Bjorn Borg a Milano.",
+        "Nel 2002 il tennista svedese si sposera con Patricia Ostfeldt.",
+        "In seguito a questo matrimonio lei denuncia Borg per bigamia nel 2002.",
+    ]
+
+    class Last(Writer):
+        def chat_json(self, messages, schema, **kwargs):
+            got = super().chat_json(messages, schema, **kwargs)
+            if "slides" in got:
+                got["slides"] = [{"quote": told[0]}, {"quote": told[2]}]
+            return got
+
+    class Short(Wiki):
+        def article(self, name, lang, title=None):
+            return super().article(name, lang, title) | {"text": " ".join(told)}
+
+    made = carousel.make("Anna Oxa", "x", "it", lambda: nullcontext(Last()), Short(), None)
+    assert [s.text for s in made.kept] == told
+    assert not carousel.before(" ".join(told), told[1])  # says it all itself
+
+
+def test_a_wikipedia_heading_is_never_a_sentence_nor_the_one_pointed_back_to():
+    told = [
+        "Nel 1989 sposa il tennista Bjorn Borg a Milano.",
+        "In seguito a questo matrimonio lei denuncia Borg per bigamia nel 2002.",
+    ]
+    # As Wikipedia's plain text has it: the heading on a line of its own.
+    text = f"{told[0]}\n\n=== Il matrimonio con il tennista Bjorn Borg ===\n{told[1]}"
+    assert carousel.sentences(text) == told
+    assert carousel.before(text, told[1]) == told[0]
+
+    class Last(Writer):
+        def chat_json(self, messages, schema, **kwargs):
+            got = super().chat_json(messages, schema, **kwargs)
+            if "slides" in got:
+                got["slides"] = [{"quote": told[1]}]
+            return got
+
+    class Short(Wiki):
+        def article(self, name, lang, title=None):
+            return super().article(name, lang, title) | {"text": text}
+
+    made = carousel.make("Anna Oxa", "x", "it", lambda: nullcontext(Last()), Short(), None)
+    assert [s.text for s in made.kept] == told
+    assert not any("=" in s.text for s in made.slides)
+
+
+def test_a_full_carousel_leaves_out_its_longest_sentence_first():
+    def slide(text, **kw):
+        s = carousel.Slide(text, text, kept=True, **kw)
+        return s
+
+    short = [slide(f"Nel {1980 + n} accade la cosa numero {n}.") for n in range(5)]
+    long = slide(ALBUM)  # three pages
+    context = slide("Nel 2002 il tennista si sposa ancora.", needs_only=True)
+    point = slide(
+        "In seguito a questo matrimonio lei lo denuncia.",
+        needs=context.quote,
+    )
+    slides = [short[0], long, *short[1:], context, point]
+    carousel.fit_slides(slides, 8)
+    assert not long.kept and long.why == "more than a carousel holds"
+    assert all(s.kept for s in [*short, context, point])
+    # no room for the one pointing back: the sentence there only for it goes too
+    carousel.fit_slides(slides, 5)
+    assert not point.kept and not context.kept
+    assert context.why == "only there for a sentence left out"
+
+
+def test_the_image_search_is_google_s_with_a_key_and_bing_s_always():
+    import html as h
+    import json as j
+
+    def bing_item(url, page):
+        return 'm="' + h.escape(j.dumps({"murl": url, "purl": page, "t": "b"})) + '"'
+
+    class Answer:
+        status_code = 200
+
+        def __init__(self, text="", data=None):
+            self.text, self.data = text, data
+
+        def json(self):
+            return self.data
+
+    class Http:
+        def __init__(self):
+            self.posted = 0
+
+        def post(self, url, json=None, headers=None):
+            self.posted += 1
+            return Answer(
+                data={
+                    "images": [
+                        {"imageUrl": "https://g/1.jpg", "link": "https://news/a", "title": "g"},
+                        {
+                            "imageUrl": "https://g/2.jpg",
+                            "link": "https://www.alamy.com/x",
+                            "title": "g",
+                        },
+                    ]
+                }
+            )
+
+        def get(self, url, params=None):
+            return Answer(
+                " ".join(
+                    [
+                        bing_item("https://b/1.jpg", "https://blog/b"),
+                        bing_item("https://g/1.jpg", "https://news/a"),  # Google found it too
+                    ]
+                )
+            )
+
+    web = carousel.Web(serper_key="k")
+    web.http = Http()
+    assert [f["url"] for f in web.images("Anna Oxa 1978")] == ["https://g/1.jpg", "https://b/1.jpg"]
+    keyless = carousel.Web()
+    keyless.http = Http()
+    assert [f["url"] for f in keyless.images("Anna Oxa")] == ["https://b/1.jpg", "https://g/1.jpg"]
+    assert keyless.http.posted == 0  # no key (the Mac): Bing's only, as before
+
+
+def test_a_failed_google_image_search_says_why_in_the_log_and_bing_s_is_used(caplog):
+    import html as h
+    import json as j
+
+    import httpx
+
+    bing = 'm="' + h.escape(j.dumps({"murl": "https://b/1.jpg", "purl": "https://blog/b"})) + '"'
+
+    def web(serper):
+        sent = []
+
+        def answer(request):
+            sent.append((request.url.host, request.headers.get("x-api-key")))
+            if request.url.host == "google.serper.dev":
+                return serper(request)
+            return httpx.Response(200, text=bing)
+
+        return carousel.Web(httpx.MockTransport(answer), serper_key="SECRET-KEY"), sent
+
+    def timeout(request):
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    cases = {
+        "HTTP 401": lambda r: httpx.Response(401, json={"message": "Unauthorized."}),
+        "HTTP 403": lambda r: httpx.Response(403, json={"message": "Forbidden"}),
+        "HTTP 429": lambda r: httpx.Response(429, json={"message": "Too many requests"}),
+        "HTTP 502": lambda r: httpx.Response(502, text="<html>Bad gateway</html>"),
+        "HTTP 200, not serper's JSON": lambda r: httpx.Response(200, text="<html>"),
+        "ReadTimeout": timeout,
+    }
+    for why, serper in cases.items():
+        caplog.clear()
+        searcher, sent = web(serper)
+        assert [f["url"] for f in searcher.images("Anna Oxa")] == ["https://b/1.jpg"]
+        warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+        assert warned == [f"serper.dev's image search failed ({why}): Bing's only"]
+        assert "SECRET-KEY" not in caplog.text
+        # The key goes to serper.dev only.
+        assert sent == [("google.serper.dev", "SECRET-KEY"), ("www.bing.com", None)]
