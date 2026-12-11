@@ -471,6 +471,11 @@ class Parts(Strict):
     position: Literal["top-left", "bottom"] = "bottom"
     offset: int = Field(default=52, ge=0, le=4000, description="px from the bottom to the label")
     margin: int = Field(default=28, ge=0, le=2000, description="px round the corner texts")
+    # Logos, channel names and usernames burnt into the video are blurred in every part
+    # (owner, 2026-12-11), each one the vision model is sure is one (watermarks.py); the
+    # blur's strength is watermarks.strength. Its own switch, not watermarks.blur: parts
+    # saved before this carry the blur:false that turning parts on wrote there.
+    blur: bool = True
 
     @model_validator(mode="before")
     @classmethod

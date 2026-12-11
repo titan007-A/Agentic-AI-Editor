@@ -77,6 +77,10 @@ MAX_FIXES = 2
 BLUR_AREA = 0.03  # of the frame
 BLUR_HEIGHT = 0.10
 BLUR_WIDTH = 0.5
+# A channel's badge in a corner of the frame can be taller (Saphia Drama's: 15% of the
+# height); still no bigger than BLUR_AREA. Parts allow it (part_marks).
+CORNER_HEIGHT = 0.2
+CORNER = 0.02  # of the frame's width or height from its edge, for a mark in a corner
 UPLOAD_PREFIX = "upload:"
 
 
@@ -1282,6 +1286,61 @@ def part_cuts(
     return [parts.Boundary(**b) for b in found]
 
 
+# Words of an instruction that asks for what parts do by themselves (Parts.blur).
+ASKS_BLUR = re.compile(
+    r"\b(blur\w*|logos?|watermarks?|water marks?|channel names?|usernames?|handles?)\b", re.I
+)
+# Where a mark sits in the frame, in thirds: (row, column) -> words.
+ROWS = ("top", "middle", "bottom")
+COLUMNS = ("left", "middle", "right")
+
+
+def where(mark: Watermark, frame: tuple[int, int]) -> str:
+    """Where `mark` sits in a `frame`-sized picture: "top right", "bottom left", "in the
+    middle"."""
+    row = ROWS[min(2, int(3 * (mark.y + mark.height / 2) / frame[1]))]
+    column = COLUMNS[min(2, int(3 * (mark.x + mark.width / 2) / frame[0]))]
+    if row == column == "middle":
+        return "in the middle"
+    return column if row == "middle" else row if column == "middle" else f"{row} {column}"
+
+
+def part_marks(
+    source: download.Source,
+    work_dir: Path,
+    start: float,
+    end: float,
+    frame: tuple[int, int],
+    settings: Settings,
+    backends: Backends,
+    progress: Progress,
+) -> list[Watermark]:
+    """Logos, channel names and usernames burnt into the video between `start` and `end`
+    that the vision model is sure are ones (confirmed_watermarks), for the parts made from
+    that stretch to blur (presets.Parts.blur). Found once a stretch, kept with the video:
+    a part made again finds the same ones."""
+    stretch = f"{start:.2f}-{end:.2f}"
+
+    def search() -> list[dict]:
+        progress("analyze", "looking for logos and channel names")
+        found = watermarks.detect(source.path, frame, end - start, settings.ffmpeg_bin, start)
+        return [m.model_dump() for m in found]
+
+    name = f"parts-watermarks-v{watermarks.VERSION}-{stretch}.json"
+    # A part's stretch is long: a logo is seen through many still shots (steadied).
+    found = [
+        watermarks.steadied(Watermark.model_validate(m)) for m in cached(work_dir / name, search)
+    ]
+    if not found:
+        return []
+    checks = work_dir / f"parts-watermarks-{stretch}"
+    checks.mkdir(parents=True, exist_ok=True)
+    with ModelRouter(settings, backends, progress).vision() as vision:
+        reviewer = vision if _reachable(vision) else None
+        return confirmed_watermarks(found, reviewer, source.path, settings, checks, progress,
+                                    frame, CORNER_HEIGHT)  # fmt: skip
+
+
 def in_parts(
     source: download.Source,
     work_dir: Path,
@@ -1303,9 +1362,15 @@ def in_parts(
     info = ffmpeg.probe(source.path)
     texts, notes = names.texts_from_notes(notes)
     preset = names.with_texts(preset, texts)
-    ignored = []
+    ignored, asked_blur = [], False
     if notes and notes.strip():
-        ignored = ["instructions aren't applied to parts; change the preset's settings instead"]
+        asked_blur = preset.parts.blur and bool(ASKS_BLUR.search(notes))
+        ignored = [
+            "logos and channel names are blurred in every part, asked or not; nothing else "
+            "in the instructions is applied to parts"
+            if asked_blur
+            else "instructions aren't applied to parts; change the preset's settings instead"
+        ]
 
     def planned() -> list[dict]:
         found = part_cuts(source, work_dir, preset, info.duration, info.has_audio, settings,
@@ -1324,6 +1389,15 @@ def in_parts(
     if only:
         wanted = wanted[only - 1 :] if onward else [only]
     progress("parts", str(len(wanted)))
+    frame = (info.width, info.height)
+    marks = []
+    if preset.parts.blur:
+        try:
+            marks = part_marks(source, work_dir, edges[wanted[0] - 1], edges[wanted[-1]], frame,
+                               settings, backends, progress)  # fmt: skip
+        except Exception as exc:  # a part with the logo left in beats no part at all
+            log.warning("logos and channel names not looked for: %s", exc)
+            marks = None
     channel = names.channel_of(source.url, source.uploader)
     picture = part_render.picture_rows(preset, (info.width, info.height))
     work = out_dir / f"{preset.name}-work"
@@ -1356,9 +1430,10 @@ def in_parts(
                     channel,
                     rows=picture,
                 )
+                blurred = [m for m in marks or [] if m.visible(start, end)]
                 with slots.encoding(progress=progress):
                     part_render.render(source.path, sound, layer, dest, preset, backends,
-                                       start, end - start, fps)  # fmt: skip
+                                       start, end - start, fps, blurred)  # fmt: skip
                 length = ffmpeg.probe(dest).duration
                 if abs(length - (end - start)) > 1.0:
                     raise RuntimeError(f"it came out {length:.1f}s, not {end - start:.1f}s")
@@ -1376,7 +1451,12 @@ def in_parts(
                 thumbnail = None
             ends = cuts[number - 1] if number < total else None
             why = f"ends {ends.why}" if ends else "ends with the video"
-            doubts = list(ignored)
+            hidden = [f"blurred the logo or name {where(m, frame)}" for m in blurred]
+            doubts = [] if asked_blur else list(ignored)
+            if marks is None:
+                doubts.append("logos and channel names couldn't be looked for: none blurred")
+            elif asked_blur and not blurred:
+                doubts.append(f"asked to blur a logo or name, but none was found in part {number}")
             if ends is not None and not ends.clean:
                 doubts.append(f"part {number} may end mid-sentence: {ends.why}")
             edl = EDL(
@@ -1385,7 +1465,7 @@ def in_parts(
                 crop_mode="none",
                 part=number,
                 parts=total,
-                decisions=[f"part {number} of {total}, {why}", *ignored],
+                decisions=[f"part {number} of {total}, {why}", *hidden, *ignored],
                 doubts=doubts,
             )
             (out_dir / f"{name}.edl.json").write_text(edl.model_dump_json(indent=2))
@@ -1790,16 +1870,24 @@ def confirmed_watermarks(
     work_dir: Path,
     progress: Progress,
     frame: tuple[int, int],
+    corner_height: float = BLUR_HEIGHT,
 ) -> list[Watermark]:
-    """Candidates the vision model agrees are overlays, and only those the size of one. A
-    blur over a piece of the scene spoils a video more than a watermark left in, so without
-    the vision model nothing is blurred."""
+    """Candidates the vision model agrees are overlays, and only those the size of one; one
+    in a corner of the frame may be `corner_height` of it tall. A blur over a piece of the
+    scene spoils a video more than a watermark left in, so without the vision model nothing
+    is blurred."""
     width, height = frame
+
+    def tallest(m: Watermark) -> float:
+        side = m.x <= CORNER * width or m.x + m.width >= (1 - CORNER) * width
+        end = m.y <= CORNER * height or m.y + m.height >= (1 - CORNER) * height
+        return max(BLUR_HEIGHT, corner_height) if side and end else BLUR_HEIGHT
+
     candidates = [
         m
         for m in candidates
         if m.width * m.height <= BLUR_AREA * width * height
-        and m.height <= BLUR_HEIGHT * height
+        and m.height <= tallest(m) * height
         and m.width <= BLUR_WIDTH * width
     ]
     if not candidates:

@@ -454,12 +454,46 @@ def find(
     return found
 
 
+# A mark at one width for this share of its time is one logo, its wider readings the
+# still scene beside it (lettering() carries on along steady edges while the picture holds).
+STEADY_SHARE = 0.5
+STEADY_COVER = 0.9  # of the logo's width that every wider reading holds
+
+
+def steadied(mark: Watermark) -> Watermark:
+    """A mark whose lettering keeps one width most of the time, as a logo's does, as one box
+    at that width all the time it shows. A long video's still shots gave a corner logo 84
+    readings up to 2.5 times as wide, and their sum was too big to be blurred. Marks of
+    changing width (lyrics, one line after another) are left as they are."""
+    if len(mark.parts) < 2:
+        return mark
+    time: dict[tuple[int, int], float] = {}
+    for p in mark.parts:
+        time[p.x, p.width] = time.get((p.x, p.width), 0.0) + sum(b - a for a, b in p.spans)
+    (x, width), most = max(time.items(), key=lambda item: item[1])
+    if width <= 0 or most < STEADY_SHARE * sum(b - a for a, b in mark.spans):
+        return mark
+    held = (min(p.x + p.width, x + width) - max(p.x, x) for p in mark.parts)
+    if any(h < STEADY_COVER * width for h in held):
+        return mark
+    return mark.model_copy(update={"x": x, "width": width, "parts": []})
+
+
 def sample_frames(
-    video: Path, ffmpeg_bin: str, fps: float = SAMPLE_FPS, width: int = SAMPLE_WIDTH
+    video: Path,
+    ffmpeg_bin: str,
+    fps: float = SAMPLE_FPS,
+    width: int = SAMPLE_WIDTH,
+    start: float = 0.0,
+    seconds: float | None = None,
 ) -> Iterator[np.ndarray]:
-    """Grayscale frames, streamed so a long video never sits in memory at once."""
+    """Grayscale frames, streamed so a long video never sits in memory at once; from
+    `start`, `seconds` of them when given."""
+    stretch = ["-ss", f"{start:.3f}"] if start > 0 else []
+    if seconds is not None:
+        stretch += ["-t", f"{seconds:.3f}"]
     cmd = [
-        ffmpeg_bin, "-hide_banner", "-nostdin", "-v", "error", "-i", str(video),
+        ffmpeg_bin, "-hide_banner", "-nostdin", "-v", "error", *stretch, "-i", str(video),
         "-vf", f"fps={fps},scale={width}:-2:flags=area,format=gray",
         "-f", "rawvideo", "-",
     ]  # fmt: skip
@@ -479,9 +513,37 @@ def sample_frames(
 
 
 def detect(
-    video: Path, source_size: tuple[int, int], duration: float, ffmpeg_bin: str
+    video: Path,
+    source_size: tuple[int, int],
+    duration: float,
+    ffmpeg_bin: str,
+    start: float = 0.0,
 ) -> list[Watermark]:
-    return find(lambda: sample_frames(video, ffmpeg_bin), source_size, duration)
+    """Candidate overlays in the `duration` seconds of the video from `start`, their spans
+    in the video's own time."""
+    if start <= 0:
+        return find(lambda: sample_frames(video, ffmpeg_bin), source_size, duration)
+    found = find(
+        lambda: sample_frames(video, ffmpeg_bin, start=start, seconds=duration),
+        source_size,
+        duration,
+    )
+    return [later(m, start) for m in found]
+
+
+def later(mark: Watermark, by: float) -> Watermark:
+    """`mark` with its times `by` seconds later: found in a stretch that starts there."""
+
+    def moved(spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
+        return [(round(a + by, 3), round(b + by, 3)) for a, b in spans]
+
+    return mark.model_copy(
+        update={
+            "spans": moved(mark.spans),
+            "parts": [p.model_copy(update={"spans": moved(p.spans)}) for p in mark.parts],
+            "seen_at": None if mark.seen_at is None else round(mark.seen_at + by, 3),
+        }
+    )
 
 
 class _Reading(BaseModel):

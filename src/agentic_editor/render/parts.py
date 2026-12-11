@@ -11,10 +11,12 @@ from PIL import Image
 
 from agentic_editor import ffmpeg
 from agentic_editor import parts as plan
+from agentic_editor.analysis.watermarks import Watermark
 from agentic_editor.backends import Backends, encoder_args
+from agentic_editor.edl import Clip
 from agentic_editor.presets import Preset, TextBlock
 from agentic_editor.render import compose, mark, text
-from agentic_editor.render.video import band_fit, picture_rect
+from agentic_editor.render.video import band_fit, blur_chain, picture_rect
 from agentic_editor.settings import Settings
 
 # Instagram takes no reel over 300 MB; a part is kept a little under it.
@@ -212,7 +214,10 @@ def render(
     start: float,
     seconds: float,
     source_fps: float,
+    marks: list[Watermark] | None = None,
 ) -> None:
+    """One part: `seconds` of `video` from `start`, the logos and channel names in `marks`
+    blurred while they show (in source pixels, before the picture is fitted)."""
     width, height = preset.size
     fps = min(source_fps, preset.fps) if source_fps > 0 else preset.fps
     fit = ",".join(band_fit((width, height), preset.framing.background,
@@ -220,8 +225,11 @@ def render(
     # A hair early: a start on a frame (297.166667 s) written a hair late would drop it.
     cut = ["-ss", f"{max(0.0, start - 0.001):.6f}", "-t", f"{seconds:.6f}"]
     inputs = [*cut, "-i", str(video), "-i", str(layer)]
-    graph = (
-        f"[0:v]fps={fps:.5f},scale=trunc(iw*sar/2)*2:ih,setsar=1,{fit}[picture];"
+    blurs, shown = blur_chain(
+        Clip(start=start, end=start + seconds), 0, marks or [], preset.watermarks.strength
+    )
+    graph = "".join(f"{b};" for b in blurs) + (
+        f"[{shown}]fps={fps:.5f},scale=trunc(iw*sar/2)*2:ih,setsar=1,{fit}[picture];"
         f"[picture][1:v]overlay=0:0,format=yuv420p[v]"
     )
     maps = ["-map", "[v]"]
