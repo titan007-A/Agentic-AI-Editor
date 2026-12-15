@@ -35,6 +35,7 @@ from agentic_editor import (
     songfacts,
     strikes,
     style,
+    tiktok,
 )
 from agentic_editor.animate import schedule, studio
 from agentic_editor.backends import get_backends
@@ -213,6 +214,12 @@ _claiming = threading.Lock()
 YOUTUBE_WAITS = (timedelta(minutes=15), timedelta(minutes=30), timedelta(minutes=60))
 YOUTUBE_PATIENCE = timedelta(hours=12)
 WAITING = "youtube"  # the stage of a job waiting for YouTube
+# A TikTok job while no way to TikTok answers (tiktok.GatewayDown) keeps trying too: asking
+# whether the way is back costs nothing, so it does so often. The gateway Mac has been off
+# for days at a time.
+TIKTOK_EVERY = timedelta(minutes=5)
+TIKTOK_PATIENCE = timedelta(days=3)
+TIKTOK_WAITING = "tiktok"
 
 
 def _utc(at: datetime) -> datetime:
@@ -224,7 +231,7 @@ Turn = tuple[str, str | int]  # ("job", job id) or ("caption", output id)
 
 
 def waiting(job: Job, now: datetime | None = None) -> bool:
-    """A queued job whose time hasn't come yet (see wait_for_youtube)."""
+    """A queued job whose time hasn't come yet (wait_for_youtube, wait_for_tiktok)."""
     if job.status != "queued" or job.wait_until is None:
         return False
     return _utc(job.wait_until) > (now or datetime.now(UTC))
@@ -466,6 +473,8 @@ def run_job(job_id: str, Session: sessionmaker, settings: Settings, run=pipeline
     except Exception as exc:
         if isinstance(exc, download.YouTubeBusy) and wait_for_youtube(job_id, Session, exc):
             return
+        if isinstance(exc, tiktok.GatewayDown) and wait_for_tiktok(job_id, Session, exc):
+            return
         log.exception("job %s failed", job_id)
         with Session() as db:
             job = db.get(Job, job_id)
@@ -517,6 +526,45 @@ def wait_for_youtube(
         db.commit()
     log.info("job %s waits for YouTube until %s", job_id, until)
     turn_at(job_id, until)
+    return True
+
+
+def wait_for_tiktok(
+    job_id: str, Session: sessionmaker, down: tiktok.GatewayDown, now: datetime | None = None
+) -> bool:
+    """Put a TikTok job back in the queue until TikTok can be reached (every TIKTOK_EVERY);
+    True, or False once it has waited TIKTOK_PATIENCE."""
+    now = now or datetime.now(UTC)
+    with Session() as db:
+        job = db.get(Job, job_id)
+        if job is None:
+            return True  # deleted meanwhile
+        first = db.scalars(
+            select(Event)
+            .where(
+                Event.job_id == job_id,
+                Event.stage == TIKTOK_WAITING,
+                Event.created_at >= job.created_at,
+            )
+            .order_by(Event.created_at, Event.id)
+            .limit(1)
+        ).first()
+        if first is not None:
+            if now - _utc(first.created_at) >= TIKTOK_PATIENCE:
+                return False
+            # Three days of tries would be hundreds of events: only the first and last stay.
+            db.execute(delete(Event).where(Event.job_id == job_id, Event.id > first.id))
+        job.status, job.stage, job.progress, job.error = "queued", TIKTOK_WAITING, 0.0, None
+        job.wait_until = now + TIKTOK_EVERY
+        message = (
+            f"{down} This job starts by itself once TikTok answers: it looks every "
+            f"{TIKTOK_EVERY.seconds // 60} minutes."
+        )
+        db.add(Event(job_id=job_id, stage=TIKTOK_WAITING, message=message, progress=0.0,
+                     created_at=now))  # fmt: skip
+        db.commit()
+    log.info("job %s waits for TikTok: %s", job_id, down)
+    turn_at(job_id, now + TIKTOK_EVERY)
     return True
 
 
