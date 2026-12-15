@@ -1573,6 +1573,34 @@ def test_tiktok_is_offered_and_taken_only_with_the_tiktok_gateway(env, monkeypat
     assert listed == ["https://www.tiktok.com/@khaby.lame"]
 
 
+def test_only_the_primary_account_sets_the_tiktok_backup_and_nobody_reads_it(env, monkeypatch):
+    from agentic_editor import accounts, tiktok
+
+    kept = []
+
+    def save(username, password, settings):
+        if password == "wrong":
+            raise ValueError("NordVPN turned this username and password away")
+        kept.append((username, password))
+
+    monkeypatch.setattr(tiktok, "save_backup", save)
+    monkeypatch.setattr(tiktok, "reach", lambda through: None)
+    login = {"username": "service-name", "password": "service-word"}
+    url = "/api/system/tiktok-backup"
+    refused = env.client.put(url, json=login | {"password": "wrong"})
+    assert refused.status_code == 422 and "turned this username" in refused.json()["detail"]
+    saved = env.client.put(url, json=login)
+    assert saved.status_code == 200 and kept == [("service-name", "service-word")]
+    assert "service-" not in saved.text
+    assert env.client.delete(url).json()["backup"] is None
+    monkeypatch.setattr(accounts, "is_primary", lambda db, me: False)
+    assert env.client.put(url, json=login).status_code == 403
+    assert env.client.delete(url).status_code == 403
+    env.client.post("/api/logout")
+    assert env.client.put(url, json=login).status_code == 401
+    assert len(kept) == 1
+
+
 def test_a_kept_tiktok_picture_is_served_to_signed_in_people_only(env, tmp_path, monkeypatch):
     monkeypatch.setattr(env.settings, "cache_dir", tmp_path / "cache")
     thumbs = env.settings.cache_dir / "thumbs"

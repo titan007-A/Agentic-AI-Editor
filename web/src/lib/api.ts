@@ -557,20 +557,26 @@ export type SiteLogin = {
   tokens?: { set: boolean; up: boolean; version: string | null };
 };
 
-/** The TikTok gateway (a second Mac on a VPN, reached by an SSH tunnel), as checked just now. */
-export type TikTokGateway = {
-  /** TIKTOK_PROXY is set on the server. */
-  set: boolean;
-  proxy: string;
-  /** TikTok is reached without a gateway ("direct"). */
-  direct: boolean;
-  /** The tunnel answers; null when there is none to check. */
+/** One way to TikTok, as checked just now. */
+export type TikTokWay = {
+  /** The tunnel (or the backup's server) answers; null when there is none to check. */
   tunnel: boolean | null;
   tunnel_said: string;
   /** TikTok answers through it; null when not set. */
   tiktok: boolean | null;
   tiktok_said: string;
   seconds: number | null;
+};
+
+/** The TikTok gateway (a second Mac on a VPN, reached by an SSH tunnel) and its backup. */
+export type TikTokGateway = TikTokWay & {
+  /** TIKTOK_PROXY is set on the server. */
+  set: boolean;
+  proxy: string;
+  /** TikTok is reached without a gateway ("direct"). */
+  direct: boolean;
+  /** A NordVPN login that carries TikTok while the gateway Mac is off; null when none is saved. */
+  backup: TikTokWay | null;
 };
 
 export type SystemInfo = {
@@ -1575,6 +1581,9 @@ export const api = {
   system: () => request<SystemInfo>("GET", "/system"),
   updateYtdlp: () => request<{ yt_dlp: string; note: string }>("POST", "/system/update-ytdlp"),
   tiktokGateway: () => request<TikTokGateway>("GET", "/system/tiktok-gateway"),
+  setTiktokBackup: (username: string, password: string) =>
+    request<TikTokGateway>("PUT", "/system/tiktok-backup", { username, password }),
+  forgetTiktokBackup: () => request<TikTokGateway>("DELETE", "/system/tiktok-backup"),
   siteLogin: (site: "instagram" | "youtube") => request<SiteLogin>("GET", `/system/${site}-login`),
   setSiteLogin: (site: "instagram" | "youtube", cookies: string) =>
     request<SiteLogin>("PUT", `/system/${site}-login`, { cookies }),

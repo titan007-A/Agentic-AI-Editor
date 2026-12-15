@@ -28,6 +28,14 @@ export function JobStatus({ job }: { job: Job }) {
       </Badge>
     );
   }
+  // The same while no way to TikTok answers.
+  if (job.stage === "tiktok" && job.status !== "done" && job.status !== "failed") {
+    return (
+      <Badge variant="secondary" data-tone="ask">
+        waiting for TikTok
+      </Badge>
+    );
+  }
   // A video cut on the Parts tab: part 1 is made, the others wait for Produce more.
   if (job.status === "done" && (job.parts_waiting ?? 0) > 0) {
     return (

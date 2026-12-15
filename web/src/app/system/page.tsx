@@ -145,7 +145,7 @@ export default function SystemPage() {
 
       {admin && <InstagramLoginCard primary={Boolean(me?.primary)} />}
 
-      {admin && <TikTokGatewayCard />}
+      {admin && <TikTokGatewayCard primary={Boolean(me?.primary)} />}
 
       <Card>
         <CardHeader>

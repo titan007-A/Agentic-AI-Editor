@@ -164,8 +164,12 @@ def link_entries(url: str) -> list[Entry]:
         "playlistend": LIST_LIMIT,
     }
     if tiktok.is_link(url):
-        with tiktok.explained(url), YoutubeDL(tiktok.routed(url, options)) as ydl:
-            info = ydl.extract_info(tiktok.link(url), download=False)
+
+        def carry(given: dict) -> dict:
+            with YoutubeDL(given) as ydl:
+                return ydl.extract_info(tiktok.link(url), download=False)
+
+        info = tiktok.carried(url, options, carry)
     else:
         listed = channel_videos(url)
 

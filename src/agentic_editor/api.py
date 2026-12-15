@@ -330,6 +330,12 @@ class LoginCookies(BaseModel):
     cookies: str = Field(min_length=20, max_length=500_000)
 
 
+class TikTokBackup(BaseModel):
+    # NordVPN's service credentials (Nord Account), not the email one signs in with.
+    username: str = Field(min_length=4, max_length=255)
+    password: str = Field(min_length=4, max_length=255)
+
+
 class KeepRequest(BaseModel):
     # Days a finished job and its videos are kept; 0 keeps them until deleted by hand.
     keep_days: int = Field(ge=0, le=cleanup.MAX_KEEP_DAYS)
@@ -1260,6 +1266,25 @@ def create_app(
         """The TikTok gateway: whether one is set, its tunnel is up, and TikTok answers
         through it (asked now, so it takes up to tiktok.TIMEOUT)."""
         return await asyncio.to_thread(tiktok.status, settings)
+
+    @app.put("/api/system/tiktok-backup")
+    def set_tiktok_backup(body: TikTokBackup, me: Admin, session: DB) -> dict:
+        """A NordVPN login that carries TikTok while the gateway Mac is off: kept once TikTok
+        answers through it, and never given back."""
+        if not accounts.is_primary(session, me):
+            raise HTTPException(403, "only the primary account sets the TikTok backup")
+        try:
+            tiktok.save_backup(body.username, body.password, settings)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return tiktok.status(settings)
+
+    @app.delete("/api/system/tiktok-backup")
+    def delete_tiktok_backup(me: Admin, session: DB) -> dict:
+        if not accounts.is_primary(session, me):
+            raise HTTPException(403, "only the primary account sets the TikTok backup")
+        tiktok.forget_backup(settings)
+        return tiktok.status(settings)
 
     @app.get("/api/thumbs/{name}")
     def kept_picture(name: str, _: User) -> FileResponse:
@@ -2418,7 +2443,7 @@ def create_app(
     @app.delete("/api/jobs/{job_id}")
     def delete_job(job_id: str, account: User, session: DB) -> dict:
         job = find_job(job_id, session, account)
-        # One waiting for YouTube isn't being worked on: it may go.
+        # One waiting for YouTube or TikTok isn't being worked on: it may go.
         waiting = [job.id] if jobs.waiting(job) else []
         if job.status in ("queued", "running") and not waiting:
             raise HTTPException(409, "the job is still running")
