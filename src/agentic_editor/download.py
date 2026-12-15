@@ -582,9 +582,12 @@ def _extract(url: str, options: dict, download: bool, signed: bool = False) -> t
     from yt_dlp import YoutubeDL
 
     if tiktok.is_link(url):
-        options = tiktok.routed(url, options)
-        with tiktok.explained(url), YoutubeDL(options) as ydl:
-            return ydl.extract_info(tiktok.link(url), download=download), False
+
+        def carry(given: dict) -> dict:
+            with YoutubeDL(given) as ydl:
+                return ydl.extract_info(tiktok.link(url), download=download)
+
+        return tiktok.carried(url, options, carry), False
     cookies = login_path(INSTAGRAM) if _instagram(url) else None
     if not signed:
         try:

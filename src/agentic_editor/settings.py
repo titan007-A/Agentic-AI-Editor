@@ -97,7 +97,8 @@ class Settings(BaseSettings):
     # The proxy TikTok is reached through (gateway.py): TikTok is blocked from India, so a
     # second Mac on a VPN carries it, through an SSH tunnel on this machine
     # (scripts/macos-tiktok-gateway.sh), as socks5h://127.0.0.1:1080. Empty: no gateway,
-    # and TikTok links are refused; "direct": TikTok is reached without one.
+    # and TikTok links are refused unless the System page has a backup for it (tiktok.py);
+    # "direct": TikTok is reached without one.
     tiktok_proxy: str = ""
     database: Path = Path("media/app.db")
     queue_database: Path = Path("media/queue.db")

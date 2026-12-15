@@ -1359,10 +1359,14 @@ def _info(url: str) -> dict:
         "logger": _Quiet(),
     }
     if tiktok.is_link(url):
-        with tiktok.explained(url), YoutubeDL(tiktok.routed(url, options)) as ydl:
-            meta = ydl.extract_info(tiktok.link(url), download=False)
-            folder = get_settings().cache_dir / "thumbs"
-            return {**meta, "thumbnail": tiktok.keep_picture(ydl, meta, folder)}
+
+        def carry(given: dict) -> dict:
+            with YoutubeDL(given) as ydl:
+                meta = ydl.extract_info(tiktok.link(url), download=False)
+                folder = get_settings().cache_dir / "thumbs"
+                return {**meta, "thumbnail": tiktok.keep_picture(ydl, meta, folder)}
+
+        return tiktok.carried(url, options, carry)
 
     def looked(given: dict) -> dict:
         with YoutubeDL(given) as ydl:

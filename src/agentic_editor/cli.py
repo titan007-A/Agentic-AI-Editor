@@ -120,9 +120,12 @@ def _tiktok_gateway(args: argparse.Namespace) -> int:
     if args.proxy is not None:
         settings = settings.model_copy(update={"tiktok_proxy": args.proxy.strip()})
     found = tiktok.status(settings)
+    if backup := found["backup"]:
+        said = "answers" if backup["tiktok"] else backup["tunnel_said"] or backup["tiktok_said"]
+        print(f"Backup (NordVPN): {said}")
     if not found["set"]:
         print("TikTok gateway: not set (TIKTOK_PROXY is empty in .env)")
-        return 1
+        return 0 if backup and backup["tiktok"] else 1
     print(f"TikTok gateway: {found['proxy']}")
     if found["tunnel"] is not None:
         print("Tunnel: up" if found["tunnel"] else f"Tunnel: DOWN ({found['tunnel_said']})")
