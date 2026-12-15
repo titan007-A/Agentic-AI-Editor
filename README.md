@@ -862,7 +862,9 @@ gateway: a second Mac on a VPN, which the server reaches by an SSH tunnel over T
 `scripts/macos-tiktok-gateway.sh` on the server, which sets `TIKTOK_PROXY`). Only TikTok
 goes through it: its videos, their details and searches for them. Then TikTok links
 download like any other, the Researcher can search TikTok, and the System page shows
-whether the tunnel is up and TikTok answers. Steps: [docs/tiktok-gateway.md](docs/tiktok-gateway.md).
+whether the tunnel is up and TikTok answers. A NordVPN login saved there is the backup while
+that Mac is off, and TikTok jobs wait and start by themselves while no way answers. Steps:
+[docs/tiktok-gateway.md](docs/tiktok-gateway.md).
 
 ## Development
 

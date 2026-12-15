@@ -20,6 +20,24 @@ Nothing of the editor is installed on the M1. It only lets the live Mac in, for 
 live Mac (editor) --Tailscale, SSH tunnel--> M1 (VPN on) --VPN--> TikTok
 ```
 
+While no way to TikTok answers, TikTok jobs wait and start by themselves once one does (they
+look every 5 minutes, for 3 days). Nobody has to press Retry.
+
+## A backup without the second Mac
+
+The gateway Mac may be off for days. With a NordVPN login saved, TikTok goes through NordVPN's
+own SOCKS5 servers meanwhile, straight from the live Mac:
+
+1. Sign in at my.nordaccount.com, open NordVPN, then Advanced settings > Set up NordVPN manually.
+2. Open "Service credentials" and confirm the code NordVPN mails you.
+3. On the editor's System page, under "TikTok gateway", paste that username and password (they
+   are not your email and password) and press "Save backup". It is kept only if TikTok answers
+   through it.
+
+The gateway Mac still goes first. The login is in `media/tiktok-backup.txt`, readable by the
+editor's user alone; the page never shows it again. Nothing has to be restarted. The backup
+also works on its own, with no gateway Mac at all.
+
 ## What you need
 
 - The M1 Mac, on power, with internet.
@@ -137,7 +155,7 @@ tunnelling.
 
 ## When it breaks
 
-The System page shows what is wrong. A failed TikTok job says it too.
+The System page shows what is wrong. A waiting TikTok job says it too.
 
 | What you see | Why | What to do |
 | --- | --- | --- |
