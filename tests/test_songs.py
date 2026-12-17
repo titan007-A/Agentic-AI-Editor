@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from agentic_editor import cleanup, download, ffmpeg, jobs, pipeline, songs, strikes
+from agentic_editor.backends import Backends
 from agentic_editor.db import Job, make_sessionmaker
 from agentic_editor.edl import EDL, Clip, Sung
 from agentic_editor.names import UnnamedSong
@@ -302,7 +303,8 @@ def test_the_preview_shows_the_first_song_playing():
     assert "Text 1 and song 1's name overlap." in notes
 
 
-def test_the_job_keeps_every_song_and_its_caption_can_be_written_again(tmp_path):
+def test_the_job_keeps_every_song_and_its_caption_can_be_written_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(jobs, "get_backends", lambda: Backends("cpu", "cpu", "x264", "h264"))
     preset = compared()
     folder = tmp_path / "presets"
     folder.mkdir()
