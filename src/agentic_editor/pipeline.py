@@ -60,7 +60,7 @@ from agentic_editor.edl import EDL, Clip, Cue, Shot, Sung
 from agentic_editor.heuristic import plan_by_energy
 from agentic_editor.llm import LLMError, OllamaClient
 from agentic_editor.planner import overlap, pick_emphasis, plan_variants, plan_whole
-from agentic_editor.presets import Preset
+from agentic_editor.presets import Preset, Track
 from agentic_editor.render import audio, compose
 from agentic_editor.render import facecam as panels
 from agentic_editor.render import parts as part_render
@@ -1509,6 +1509,25 @@ def heard_or_told(
         return None
 
 
+def with_track(preset: Preset) -> tuple[Preset, Track | None]:
+    """The preset with one of its songs (Music.tracks) as the background music of this
+    reel, and which; one whose file is gone isn't picked while another is there."""
+    tracks = preset.music.tracks
+    if not tracks:
+        return preset, None
+    there = [t for t in tracks if compose.has_asset(t.file)]
+    picked = random.choice(there or tracks)
+    music = preset.music.model_copy(update={"file": picked.file, "tracks": []})
+    return preset.model_copy(update={"music": music}), picked
+
+
+def track_noted(edl: EDL, track: Track | None) -> EDL:
+    if track is None:
+        return edl
+    edl = edl.noted(f"background music: {Path(track.file).stem}")
+    return edl.model_copy(update={"credit": track.credit.strip()})
+
+
 @dataclass
 class Read:
     """An editor's instruction read into the presets (see understand), by preset name."""
@@ -1545,6 +1564,7 @@ def in_a_row(
     progress("parts", str(len(refs)))
     router = ModelRouter(settings, backends, progress)
 
+    preset, track = with_track(preset)  # the same under every song
     texts, notes = names.texts_from_notes(notes)
     preset = names.with_texts(preset, texts)
     numbered = {f"song_{i}" for i in range(1, len(refs) + 1)}
@@ -1629,6 +1649,7 @@ def in_a_row(
         clips=[Clip(start=0, end=ends[-1], reason=f"{len(sung)} songs, one after another")],
         title=title, crop_mode="none", songs=sung, decisions=noted, doubts=doubts,
     )  # fmt: skip
+    edl = track_noted(edl, track)
     (out_dir / f"{preset.name}.edl.json").write_text(edl.model_dump_json(indent=2))
     meta = {"title": title, "url": sources[0].url, "notes": notes,
             "uploader": sources[0].uploader, "description": ""}  # fmt: skip
@@ -1655,10 +1676,14 @@ def edit_presets(
 ) -> Result:
     """`read` is the instruction already read into the presets (understand), when the
     caller did that; the notes then hold only lines that give a field ("song: ...")."""
+    presets = list(presets)
     progress("analyze", f"analyzing {source.title}")
     out_dir = out_dir or settings.media_dir / "outputs" / work_dir.name / run_id
     out_dir.mkdir(parents=True, exist_ok=True)
     router = ModelRouter(settings, backends, progress)
+    tracks: dict[str, Track | None] = {}
+    for i, preset in enumerate(presets):
+        presets[i], tracks[preset.name] = with_track(preset)
     texts, notes = names.texts_from_notes(notes)
     given_headline, notes = headline.from_notes(notes)
     given_headline = given_headline or names.headline_from_texts(presets, texts)
@@ -1796,6 +1821,8 @@ def edit_presets(
             except Exception as exc:
                 failed(preset.name, exc)
 
+    for name, made in plans.items():
+        plans[name] = [(track_noted(e, tracks.get(name)), p) for e, p in made]
     for name, (song, artist) in songs.items():
         title = f"{song} - {artist}"
         plans[name] = [(e.model_copy(update={"title": title}), p) for e, p in plans.get(name, [])]

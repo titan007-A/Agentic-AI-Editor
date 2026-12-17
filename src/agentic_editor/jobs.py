@@ -412,6 +412,7 @@ def run_job(job_id: str, Session: sessionmaker, settings: Settings, run=pipeline
             job.title = result.title
             earlier = len(job.outputs)  # the trial part, when this go made the rest
             for out in result.outputs:
+                said = credited(out.caption, {"credit": out.edl.credit})
                 job.outputs.append(
                     Output(
                         preset=out.preset,
@@ -427,8 +428,8 @@ def run_job(job_id: str, Session: sessionmaker, settings: Settings, run=pipeline
                         doubts=out.doubts,
                         caption_song=out.song[0] if out.song else "",
                         caption_artist=out.song[1] if out.song else "",
-                        caption=out.caption or None,
-                        caption_status="done" if out.caption else None,
+                        caption=said or None,
+                        caption_status="done" if said else None,
                     )
                 )
             job.status, job.stage, job.progress = "done", "done", 1.0
@@ -600,6 +601,14 @@ def original_caption(description: str, source_ref: str) -> caption.Written:
     return caption.Written(description.strip(), linked, [])
 
 
+def credited(text: str, edl: dict) -> str:
+    """The caption with the credit of the reel's background music under it (EDL.credit)."""
+    credit = (edl or {}).get("credit") or ""
+    if not credit or credit in text:
+        return text
+    return "\n\n".join(part for part in (text.strip(), credit) if part)
+
+
 def copy_caption(db, output: Output, media_dir: Path) -> None:
     """Give an output its original post's description as its caption at once, instead of
     queueing a caption that waits behind videos for a turn it doesn't need."""
@@ -609,7 +618,7 @@ def copy_caption(db, output: Output, media_dir: Path) -> None:
     except caption.CaptionError as exc:
         output.caption_status, output.caption_notes = "failed", [str(exc)]
         return
-    output.caption, output.caption_sources = written.text, written.sources
+    output.caption, output.caption_sources = credited(written.text, output.edl), written.sources
     output.caption_notes, output.caption_status = written.notes, "done"
     fun.mark(db, output.id, captioned=True)
 
@@ -896,7 +905,8 @@ def _write_caption(output_id: int, Session: sessionmaker, settings: Settings, ro
             output = db.get(Output, output_id)
             if output is None:
                 return
-            output.caption, output.caption_sources = written.text, written.sources
+            output.caption = credited(written.text, output.edl)
+            output.caption_sources = written.sources
             output.caption_notes, output.caption_status = written.notes, "done"
             fun.mark(db, output_id, captioned=True)
             db.commit()

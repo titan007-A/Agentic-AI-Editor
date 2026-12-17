@@ -229,8 +229,18 @@ class OwnWatermark(Strict):
     y: float = Field(default=0.75, ge=0, le=1)
 
 
+class Track(Strict):
+    """A song for a preset's background music, and the credit its licence asks for, put
+    under the post's caption of the reels it plays in."""
+
+    file: str = Field(min_length=1)
+    credit: str = Field(default="", max_length=500)
+
+
 class Music(Strict):
     file: str | None = None
+    # One of these instead of `file`, picked at random for each reel.
+    tracks: list[Track] = Field(default=[], max_length=100)
     volume_db: float = Field(default=-20, ge=-60, le=0)
     ducking: bool = True
 

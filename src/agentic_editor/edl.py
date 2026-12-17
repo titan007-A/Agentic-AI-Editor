@@ -134,6 +134,8 @@ class EDL(BaseModel):
     # speech and lyrics captions are built from the transcript at render time instead.
     cues: list[Cue] = []
     one_liner: str = ""
+    # What the post's caption has to say for the background music it plays (presets.Track).
+    credit: str = ""
     decisions: list[str] = []
     # The decisions that say something asked for couldn't be done; they lower confidence.
     doubts: list[str] = []

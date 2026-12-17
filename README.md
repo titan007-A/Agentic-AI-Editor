@@ -530,7 +530,7 @@ render behaves:
 | `beat_sync` | start and end on the beat (bar lines from the original mix), and an optional zoom pulse on each bar or beat |
 | `hook` | `optimize` lets the editor choose where the reel starts: the strongest opening line (the planning model reads them for speech; the strongest entrance wins for music), and the strongest stretch when the plan runs long. Off, the planned opening stays and a long plan is cut from the end; `variants` makes up to five versions per video from different strong segments, saved as `preset-b.mp4` and so on |
 | `watermark` | your own mark (words, a picture or both) with `x` and `y` as shares of the room beside it (0 left/top, 1 right/bottom), `opacity`, `size`, `width`; off until `enabled`. Not the same as `watermarks`, which blurs marks burnt into the source |
-| `title_overlay`, `logo`, `music`, `intro`, `outro` | optional extras |
+| `title_overlay`, `logo`, `music`, `intro`, `outro` | optional extras. `music.tracks` takes several songs instead of `music.file`: each reel gets one at random, and that song's `credit` goes under the post's caption. With `audio.source: speech` it replaces the video's own music |
 | `style_notes` | plain-language guidance the planner reads before choosing the edit |
 
 Text keeps its end of the frame. A top one-liner, title, hook or caption stays at the

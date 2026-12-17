@@ -15,6 +15,9 @@ from agentic_editor.presets import Preset
 log = logging.getLogger(__name__)
 
 SAMPLE_RATE = 48000
+# Seconds the background music takes to leave at the end of a reel, at most a quarter of
+# it: a song stopped mid-bar sounds like a mistake.
+MUSIC_OUT = 1.5
 _LOUDNORM_JSON = re.compile(r"\{[^{}]*\"input_i\"[^{}]*\}", re.DOTALL)
 
 
@@ -45,9 +48,11 @@ def cut_graph(
         out = "hp"
 
     if music_input is not None:
+        leaving = min(MUSIC_OUT, edl.duration / 4)
         music = (
             f"[{music_input}:a]aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo,"
-            f"volume={preset.music.volume_db}dB[music]"
+            f"volume={preset.music.volume_db}dB,"
+            f"afade=t=out:st={edl.duration - leaving:.3f}:d={leaving:.3f}[music]"
         )
         parts.append(music)
         if preset.music.ducking:
