@@ -58,6 +58,13 @@ def asset_path(name: str) -> Path:
     return path
 
 
+def has_asset(name: str) -> bool:
+    try:
+        return asset_path(name).is_file()
+    except FileNotFoundError:
+        return False
+
+
 def backdrop(name: str, frame: tuple[int, int], dest: Path) -> Path:
     """The preset's background picture scaled to fill the frame, its middle kept, saved
     once as `dest` for the encoder to loop under the picture."""

@@ -19,7 +19,7 @@ from agentic_editor.auth import hash_password
 from agentic_editor.backends import Backends
 from agentic_editor.db import Event, Job, Output, Research, make_sessionmaker
 from agentic_editor.edl import EDL, Clip
-from agentic_editor.presets import Preset
+from agentic_editor.presets import Preset, save_preset
 from agentic_editor.settings import ROOT, Settings
 
 PASSWORD = "correct horse"
@@ -992,6 +992,26 @@ def test_a_job_or_feed_takes_one_preset(env):
         "presets": ["square-1x1", "shorts-9x16"],
     }
     assert env.client.post("/api/feeds", json=feed).status_code == 422
+
+
+def test_songs_to_compare_are_one_job_of_all_their_links(env):
+    save_preset(
+        Preset(name="three", label="3 songs", min_duration=45, max_duration=66,
+               songs={"enabled": True}),
+        env.settings.presets_dir,
+    )  # fmt: skip
+    links = [f"https://x.test/{n}" for n in (1, 2, 3)]
+    for wrong in (links[:2], [*links, "https://x.test/4"], [links[0], links[0], links[1]]):
+        refused = env.client.post("/api/jobs", json={"sources": wrong, "presets": ["three"]})
+        assert refused.status_code == 422 and "3 different links" in refused.json()["detail"]
+    made = env.client.post("/api/jobs", json={"sources": links, "presets": ["three"]}).json()
+    assert len(made) == 1 and made[0]["source"].split("\n") == links
+    assert [c["source"] for c in env.calls] == ["\n".join(links)]
+    again = env.client.post(f"/api/jobs/{made[0]['id']}/regenerate", json={"preset": "three"})
+    assert again.json()["source"].split("\n") == links
+    feed = {"name": "one", "kind": "link", "location": "https://x.test/c", "presets": ["three"]}
+    refused = env.client.post("/api/feeds", json=feed)
+    assert refused.status_code == 422 and "one video at a time" in refused.json()["detail"]
 
 
 def test_the_admin_sends_a_preset_only_to_the_employees_chosen(env):

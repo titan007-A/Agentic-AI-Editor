@@ -14,7 +14,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from agentic_editor import download
+from agentic_editor import download, songs
 from agentic_editor.db import Job, Setting
 from agentic_editor.settings import Settings
 
@@ -127,7 +127,7 @@ def sweep(Session: sessionmaker, settings: Settings, now: datetime | None = None
             )
         ).all()
         jobs, freed = delete_jobs(session, old, settings.media_dir)
-        kept = session.scalars(select(Job.source)).all()
+        kept = [s for source in session.scalars(select(Job.source)) for s in songs.links(source)]
         busy = session.scalars(select(Job.id).where(Job.status.in_(("queued", "running")))).all()
     stamp = cutoff.timestamp()
     gone = {"jobs": jobs}

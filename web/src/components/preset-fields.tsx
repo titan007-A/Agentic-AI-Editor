@@ -305,6 +305,36 @@ export const SECTIONS: { title: string; fields: Field[] }[] = [
     ],
   },
   {
+    title: "Songs one after another",
+    fields: [
+      {
+        path: "songs.enabled",
+        label:
+          "Compare songs: one link a song, the best part of each played in turn with its own sound (sets the video's place)",
+        kind: "switch",
+      },
+      { path: "songs.count", label: "How many songs (2 to 5)", kind: "number" },
+      { path: "songs.top", label: "Video starts at (px)", kind: "number" },
+      { path: "songs.height", label: "Video's height (px)", kind: "number" },
+      {
+        path: "songs.label",
+        label: "Each name in the list ({number}, {song}, {artist}; empty: no list)",
+        kind: "text",
+      },
+      { path: "songs.font", label: "List font", kind: "font" },
+      { path: "songs.size", label: "List size", kind: "number" },
+      { path: "songs.color", label: "List color", kind: "color" },
+      { path: "songs.playing_color", label: "Color of the song playing", kind: "color" },
+      { path: "songs.list_top", label: "List starts at (px)", kind: "number" },
+      { path: "songs.spacing", label: "From one name to the next (px)", kind: "number" },
+      {
+        path: "songs.caption",
+        label: "Post caption ({artist}, {songs}: the numbered list; empty: none)",
+        kind: "textarea",
+      },
+    ],
+  },
+  {
     title: "Streamer facecam",
     fields: [
       {
@@ -508,7 +538,12 @@ export const SECTIONS: { title: string; fields: Field[] }[] = [
       { path: "logo.margin", label: "Logo margin (px)", kind: "number" },
       { path: "intro", label: "Intro clip", kind: "file", accept: "video" },
       { path: "outro", label: "Outro clip", kind: "file", accept: "video" },
-      { path: "music.file", label: "Background music", kind: "file", accept: "audio" },
+      {
+        path: "music.file",
+        label: "Background music (or several songs, below)",
+        kind: "file",
+        accept: "audio",
+      },
       { path: "music.volume_db", label: "Music volume (dB)", kind: "number" },
       { path: "music.ducking", label: "Duck music under speech", kind: "switch" },
     ],
@@ -1100,6 +1135,64 @@ const IMAGE_FIELDS: Field[] = [
   { path: "opacity", label: "Opacity", kind: "number", step: 0.05 },
 ];
 const NEW_IMAGE: Obj = { file: "", x: 60, y: 120, width: 300, opacity: 1 };
+
+const TRACK_FIELDS: Field[] = [
+  { path: "file", label: "Song", kind: "file", accept: "audio" },
+  {
+    path: "credit",
+    label: "Credit put under the post caption, if its licence asks for one",
+    kind: "textarea",
+  },
+];
+
+/** Songs for the background: each reel gets one of them, picked at random. */
+export function MusicTracks({
+  preset,
+  onChange,
+}: {
+  preset: Preset;
+  onChange: (preset: Preset) => void;
+}) {
+  const tracks: Obj[] = preset.music?.tracks ?? [];
+  const update = (next: Obj[]) => onChange({ ...preset, music: { ...preset.music, tracks: next } });
+
+  return (
+    <div className="space-y-4">
+      {tracks.map((track, i) => (
+        <div key={i} className="sketch-tile space-y-4 border-dashed p-3">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium">Song {i + 1}</span>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={`Remove song ${i + 1}`}
+              onClick={() => update(tracks.filter((_, j) => j !== i))}
+            >
+              <Trash2 />
+            </Button>
+          </div>
+          <FieldGrid
+            prefix={`track-${i}`}
+            fields={TRACK_FIELDS}
+            values={track}
+            fonts={[]}
+            nullable={() => false}
+            onChange={(path, value) =>
+              update(tracks.map((t, j) => (j === i ? setPath(t, path, value ?? "") : t)))
+            }
+          />
+        </div>
+      ))}
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => update([...tracks, { file: "", credit: "" }])}
+      >
+        <Plus /> Add a song
+      </Button>
+    </div>
+  );
+}
 
 /** Pictures drawn on every video where the preset puts them: a page's avatar and name,
  * a badge. The preview shows where they land. */

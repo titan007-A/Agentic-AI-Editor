@@ -155,3 +155,28 @@ test("only presets that aren't about a song ask whether to trim", async () => {
   // An upscale is always the whole video.
   assert.equal(asksTrim({ upscale: { enabled: true } }), false);
 });
+
+test("songs to compare take a link each, uploads filling the ones without", async () => {
+  const { asksTrim, comparesSongs, songLinks, songNotes, songSources, typedLink } =
+    await import("../src/lib/preset-fields.mjs");
+  const preset = { name: "three", songs: { enabled: true, count: 3 } };
+  assert.equal(comparesSongs(preset), true);
+  assert.equal(comparesSongs({ name: "x", songs: { enabled: false } }), false);
+  assert.equal(comparesSongs(undefined), false);
+  assert.equal(asksTrim(preset), false);
+  // What was typed in the one box before the preset was chosen stays.
+  assert.deepEqual(songLinks("https://a\nhttps://b", 3), ["https://a", "https://b", ""]);
+  assert.equal(typedLink(["https://a", "", ""], 2, "https://c"), "https://a\n\nhttps://c");
+  // Three pasted at once fill the three; a fourth has nowhere to go.
+  assert.equal(
+    typedLink(["", "", ""], 0, "https://a\nhttps://b  https://c https://d"),
+    "https://a\nhttps://b\nhttps://c",
+  );
+  assert.equal(typedLink(["https://a", "https://b", ""], 0, ""), "\nhttps://b\n");
+  assert.deepEqual(songSources(["https://a", "", ""], ["upload:1/x.mp4"]), [
+    "https://a",
+    "upload:1/x.mp4",
+  ]);
+  assert.deepEqual(songSources(["", "b", "c"], ["u1", "u2"]), ["u1", "b", "c", "u2"]);
+  assert.equal(songNotes(["", " Hello ", ""]), "song 2: Hello");
+});

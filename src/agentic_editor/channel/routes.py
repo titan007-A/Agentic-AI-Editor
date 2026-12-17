@@ -26,6 +26,7 @@ from agentic_editor.db import (
     Research,
     ResearchAccount,
 )
+from agentic_editor.presets import takes_one
 
 FEATURE = autopilot.FEATURE
 CLOCK = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
@@ -243,7 +244,7 @@ def install(app, *, User, DB, presets_of, public_base, settings) -> None:
             "presets": [
                 {"name": n, "label": p.label, "split": p.split.enabled}
                 for n, p in presets.items()
-                if not (p.download_only or p.upscale.enabled or p.parts.enabled)
+                if takes_one(p)
             ],
             "research_accounts": [{"id": a.id, "handle": a.handle} for a in accounts_],
             "defaults": PilotSettings().model_dump(),

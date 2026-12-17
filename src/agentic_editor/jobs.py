@@ -33,6 +33,7 @@ from agentic_editor import (
     shazam,
     slots,
     songfacts,
+    songs,
     strikes,
     style,
     tiktok,
@@ -162,13 +163,18 @@ class Tracker:
             return
         if stage == "song":  # its song, year and label (pipeline.song_known): not a stage
             try:
-                facts = songfacts.Facts(**json.loads(message)).as_dict()
+                told = json.loads(message)  # a list when the reel plays several
+                known = [songfacts.Facts(**f) for f in (told if isinstance(told, list) else [told])]
+                first, *others = known
             except (ValueError, TypeError) as exc:  # a notice, never the job's end
                 log.warning("job %s: a song message that can't be read: %s", self.job_id, exc)
                 return
+            facts = first.as_dict()
+            if others:
+                facts["others"] = [f.as_dict() for f in others]
             with self.Session() as db:
                 db.get(Job, self.job_id).song_facts = facts
-                line = f"song: {songfacts.Facts(**facts).line()}"
+                line = f"song: {'; '.join(f.line() for f in known)}"
                 db.add(Event(job_id=self.job_id, stage="song", message=line, progress=self.value))
                 db.commit()
             return
@@ -406,6 +412,7 @@ def run_job(job_id: str, Session: sessionmaker, settings: Settings, run=pipeline
             job.title = result.title
             earlier = len(job.outputs)  # the trial part, when this go made the rest
             for out in result.outputs:
+                said = credited(out.caption, {"credit": out.edl.credit})
                 job.outputs.append(
                     Output(
                         preset=out.preset,
@@ -421,8 +428,8 @@ def run_job(job_id: str, Session: sessionmaker, settings: Settings, run=pipeline
                         doubts=out.doubts,
                         caption_song=out.song[0] if out.song else "",
                         caption_artist=out.song[1] if out.song else "",
-                        caption=out.caption or None,
-                        caption_status="done" if out.caption else None,
+                        caption=said or None,
+                        caption_status="done" if said else None,
                     )
                 )
             job.status, job.stage, job.progress = "done", "done", 1.0
@@ -594,6 +601,14 @@ def original_caption(description: str, source_ref: str) -> caption.Written:
     return caption.Written(description.strip(), linked, [])
 
 
+def credited(text: str, edl: dict) -> str:
+    """The caption with the credit of the reel's background music under it (EDL.credit)."""
+    credit = (edl or {}).get("credit") or ""
+    if not credit or credit in text:
+        return text
+    return "\n\n".join(part for part in (text.strip(), credit) if part)
+
+
 def copy_caption(db, output: Output, media_dir: Path) -> None:
     """Give an output its original post's description as its caption at once, instead of
     queueing a caption that waits behind videos for a turn it doesn't need."""
@@ -603,7 +618,7 @@ def copy_caption(db, output: Output, media_dir: Path) -> None:
     except caption.CaptionError as exc:
         output.caption_status, output.caption_notes = "failed", [str(exc)]
         return
-    output.caption, output.caption_sources = written.text, written.sources
+    output.caption, output.caption_sources = credited(written.text, output.edl), written.sources
     output.caption_notes, output.caption_status = written.notes, "done"
     fun.mark(db, output.id, captioned=True)
 
@@ -857,6 +872,10 @@ def _write_caption(output_id: int, Session: sessionmaker, settings: Settings, ro
             # A part's caption is the preset's own ("Part 2"): nothing to write it from.
             text = parts.caption(preset.parts, number, edl.get("parts") or number)
             written = caption.Written(text, [], [])
+        elif preset and preset.songs.enabled and edl.get("songs") and not topic and not named[0]:
+            played = [(s["song"], s.get("artist", "")) for s in edl["songs"]]
+            text = songs.caption(preset.songs, played, songs.shared([a for _, a in played]))
+            written = caption.Written(text, [], [])
         elif source_ref.startswith(studio.SOURCE):  # an animation's caption is its Plan's
             written = studio.caption_of(source_ref.removeprefix(studio.SOURCE), Session)
         elif wanted.about == "original" and not topic and not named[0]:
@@ -886,7 +905,8 @@ def _write_caption(output_id: int, Session: sessionmaker, settings: Settings, ro
             output = db.get(Output, output_id)
             if output is None:
                 return
-            output.caption, output.caption_sources = written.text, written.sources
+            output.caption = credited(written.text, output.edl)
+            output.caption_sources = written.sources
             output.caption_notes, output.caption_status = written.notes, "done"
             fun.mark(db, output_id, captioned=True)
             db.commit()
@@ -965,7 +985,8 @@ def run_learning(
 
 
 def reel_codes(sources) -> set[str]:
-    return {code for source in sources if (code := research.code_of(source))}
+    links = (link for source in sources for link in songs.links(source))
+    return {code for link in links if (code := research.code_of(link))}
 
 
 def taste(db, found: Research) -> dict:
@@ -1090,6 +1111,7 @@ def research_context(
         learned["strikes"] = [(e.song, e.artist) for e in strikes.listed(db)]
     # Not the ones that cut into parts: a researched reel is never edited with one.
     available = pickable(load_presets(accounts.presets_dir(user, settings.presets_dir)))
+    available = {n: p for n, p in available.items() if not p.songs.enabled}  # one reel, one song
     if account is None:
         return research.Context(presets=research.describe_presets(available), **learned)
     if stale(account.learned_at):

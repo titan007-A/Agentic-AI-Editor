@@ -197,7 +197,7 @@ def run(
     """Today's clips for the account: streams picked and looked at, hunts made and queued
     (`queue`, jobs.hunt by default). What was done, as said on the tab."""
     from agentic_editor import accounts, autopilot
-    from agentic_editor.presets import load_presets
+    from agentic_editor.presets import load_presets, takes_one
 
     if queue is None:
         from agentic_editor import jobs
@@ -216,7 +216,7 @@ def run(
                 (h.slug, h.stream_id)
                 for h in db.scalars(select(KickHunt).where(KickHunt.owner_id == owner_id))
             }
-        editing = [n for n, p in have.items() if not (p.download_only or p.parts.enabled)]
+        editing = [n for n, p in have.items() if takes_one(p)]
         editing = editing or list(have)
         full = FULL if FULL in have else editing[0]
         chosen = FACECAM if FACECAM in have else full  # each clip picks its layout

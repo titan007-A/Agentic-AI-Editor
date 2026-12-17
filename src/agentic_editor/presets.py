@@ -229,8 +229,18 @@ class OwnWatermark(Strict):
     y: float = Field(default=0.75, ge=0, le=1)
 
 
+class Track(Strict):
+    """A song for a preset's background music, and the credit its licence asks for, put
+    under the post's caption of the reels it plays in."""
+
+    file: str = Field(min_length=1)
+    credit: str = Field(default="", max_length=500)
+
+
 class Music(Strict):
     file: str | None = None
+    # One of these instead of `file`, picked at random for each reel.
+    tracks: list[Track] = Field(default=[], max_length=100)
     volume_db: float = Field(default=-20, ge=-60, le=0)
     ducking: bool = True
 
@@ -391,6 +401,37 @@ class Split(Strict):
         return self.top, self.top + self.height
 
 
+class Songs(Strict):
+    """Songs to compare, one after another in one reel (songs.py): a job takes `count`
+    videos, one a song, and plays the best stretch of each with its own sound, the reel's
+    length shared out between them. Every song's picture goes in the same rows, and the
+    songs' names are listed under it, the one playing in its own colour."""
+
+    enabled: bool = False
+    count: int = Field(default=3, ge=2, le=5, description="how many songs, one link each")
+    top: int = Field(default=440, ge=0, le=4000, description="px, where the picture starts")
+    height: int = Field(default=760, ge=100, le=4000, description="px, the picture's")
+    # A row of the list: {number}, {song} and {artist}.
+    label: str = Field(default="{number}. {song}", max_length=80)
+    font: FontName = "Rubik-Bold"
+    size: int = Field(default=56, ge=12, le=300)
+    color: Color = "#A9A4C9"
+    playing_color: Color = "#81FCE5"
+    list_top: int = Field(default=1280, ge=0, le=4000, description="px, the first row's top")
+    spacing: int = Field(default=92, ge=20, le=600, description="px from one row to the next")
+    # The post's caption: {artist}, and {songs} for the numbered list. Empty: none.
+    caption: str = Field(
+        default="{artist}: which one is your favourite?\n\n{songs}\n\n"
+        "Write the number in the comments.",
+        max_length=2000,
+    )
+
+    @property
+    def rows(self) -> tuple[int, int]:
+        """The picture's rows."""
+        return self.top, self.top + self.height
+
+
 class Facecam(Strict):
     """Streamer clips: the streamer's camera, found in the stream's picture (a box over the
     game, see analysis/facecam.py), in a panel at the top, and the game in the panel under
@@ -542,6 +583,7 @@ class Preset(Strict):
     style_notes: str = ""
     upscale: Upscale = Upscale()
     split: Split = Split()
+    songs: Songs = Songs()
     facecam: Facecam = Facecam()
     retext: Retext = Retext()
     parts: Parts = Parts()
@@ -593,6 +635,19 @@ class Preset(Strict):
                 }  # fmt: skip
                 sound = data.get("audio") if isinstance(data.get("audio"), dict) else {}
                 data["audio"] = {**sound, "source": "vocals"}
+            # Every song's picture goes in the same rows, and the post's caption lists them.
+            songs = data.get("songs")
+            if isinstance(songs, dict) and songs.get("enabled") is True:
+                top = songs.get("top", Songs().top)
+                height = songs.get("height", Songs().height)
+                framing = data.get("framing") if isinstance(data.get("framing"), dict) else {}
+                data["framing"] = {
+                    **framing, "mode": "none", "picture_rows": [top, top + height],
+                    "picture_center": False, "picture_x": 0, "picture_y": 0,
+                }  # fmt: skip
+                for key, off in (("hook", {"variants": 1}), ("post_caption", {"enabled": False})):
+                    section = data.get(key) if isinstance(data.get(key), dict) else {}
+                    data[key] = {**section, **off}
             # Panels fill the frame; a clip without a camera box follows the streamer's
             # face across the whole frame (the text stays where the preset puts it).
             facecam = data.get("facecam")
@@ -645,10 +700,30 @@ class Preset(Strict):
                 ("only download", self.download_only),
                 ("only upscale", self.upscale.enabled),
                 ("two panels (split)", self.split.enabled),
+                ("songs one after another", self.songs.enabled),
                 ("the facecam layout", self.facecam.enabled),
             ):
                 if on:
                     raise ValueError(f"cutting into parts can't be on together with {other}")
+        if self.songs.enabled:
+            for other, on in (
+                ("only download", self.download_only),
+                ("only upscale", self.upscale.enabled),
+                ("two panels (split)", self.split.enabled),
+                ("the facecam layout", self.facecam.enabled),
+            ):
+                if on:
+                    raise ValueError(f"songs one after another can't be on together with {other}")
+            if any("{headline}" in block.text for block in self.text_blocks):
+                raise ValueError("songs one after another: write the text itself, not {headline}")
+            last = self.songs.list_top + (self.songs.count - 1) * self.songs.spacing
+            if self.songs.top + self.songs.height > h or last + self.songs.size > h:
+                raise ValueError("songs: the picture or the list of names runs off the frame")
+            if self.songs.label.strip() and self.songs.list_top < self.songs.rows[1]:
+                raise ValueError(
+                    f"songs: the list starts at {self.songs.list_top} px, over the picture, "
+                    f"which ends at {self.songs.rows[1]} px"
+                )
         if self.facecam.enabled:
             if self.split.enabled:
                 raise ValueError("facecam and split can't both be on: each lays out the panels")
@@ -742,6 +817,17 @@ def hidden(preset: Preset) -> bool:
     video into parts, which the Parts tab is for. It still loads and runs by its name, so
     the jobs made with it and people's copies of it keep working."""
     return preset.parts.enabled
+
+
+def takes_one(preset: Preset) -> bool:
+    """Whether a preset makes a reel out of one video, cut to its length: what the feeds,
+    the clipper and the researcher hand it."""
+    return not (
+        preset.download_only
+        or preset.upscale.enabled
+        or preset.parts.enabled
+        or preset.songs.enabled
+    )
 
 
 def pickable(presets: dict[str, Preset]) -> dict[str, Preset]:

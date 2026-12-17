@@ -94,6 +94,20 @@ class Facecam(BaseModel):
     fit: bool = False
 
 
+class Sung(BaseModel):
+    """One song of a reel that plays several (presets.Songs): where it plays in the reel,
+    and the video and the second of it that it starts from."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    song: str
+    artist: str = ""
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+    source: str = ""
+    source_start: float = Field(default=0, ge=0)
+
+
 class EDL(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -110,6 +124,8 @@ class EDL(BaseModel):
     # Which of a video's consecutive parts this is, from 1, and of how many (presets.Parts).
     part: int | None = Field(default=None, ge=1)
     parts: int | None = Field(default=None, ge=1)
+    # Songs to compare: the reel is several videos' stretches, so `clips` is all of it.
+    songs: list[Sung] = []
     # The picture's area in the source, black bars excluded: x, y, width, height.
     picture: tuple[int, int, int, int] | None = None
     # Streamer clips: the camera and the game in two panels (presets.Facecam).
@@ -118,6 +134,8 @@ class EDL(BaseModel):
     # speech and lyrics captions are built from the transcript at render time instead.
     cues: list[Cue] = []
     one_liner: str = ""
+    # What the post's caption has to say for the background music it plays (presets.Track).
+    credit: str = ""
     decisions: list[str] = []
     # The decisions that say something asked for couldn't be done; they lower confidence.
     doubts: list[str] = []

@@ -10,6 +10,7 @@ import {
   ImageBlocks,
   PresetSection,
   SECTIONS,
+  MusicTracks,
   PARTS_FIELDS,
   PARTS_SWITCH,
   RETEXT_FIELDS,
@@ -631,6 +632,15 @@ function Presets() {
               </CardHeader>
               <CardContent>
                 <ImageBlocks preset={draft} onChange={edit} />
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Background songs, one picked at random for each reel</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <MusicTracks preset={draft} onChange={edit} />
               </CardContent>
             </Card>
 

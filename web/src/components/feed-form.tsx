@@ -19,6 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useMe } from "@/hooks/use-me";
 import { api, errorText, type Feed, type FeedFields, type Preset } from "@/lib/api";
 import { wholeNumber } from "@/lib/form-values.mjs";
+import { comparesSongs } from "@/lib/preset-fields.mjs";
 
 const BLANK: FeedFields = {
   name: "",
@@ -66,7 +67,7 @@ export function FeedForm({ feed, onSaved }: { feed?: Feed; onSaved: (feed: Feed)
   useEffect(() => {
     api
       .presets()
-      .then(setPresets)
+      .then((list) => setPresets(list.filter((p) => !comparesSongs(p))))
       .catch(() => {});
   }, []);
 

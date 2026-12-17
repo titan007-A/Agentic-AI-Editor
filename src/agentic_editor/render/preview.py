@@ -12,7 +12,7 @@ from typing import Literal
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from agentic_editor import subtitles
+from agentic_editor import songs, subtitles
 from agentic_editor.edl import Cue
 from agentic_editor.presets import Preset
 from agentic_editor.render import compose, mark, split, text
@@ -36,6 +36,9 @@ SAMPLES = {
     "day": "103",
     "song_number": "5",
 }
+# As long as names get: the list is sized to fit its longest.
+SONGS = ["Bohemian Rhapsody", "Somebody to Love", "Crazy Little Thing Called Love",
+         "Don't Stop Me Now", "Radio Ga Ga"]  # fmt: skip
 FIELD = re.compile(r"\{(\w+)\}")
 CAPTION = "this is how captions look on the video"
 # As long as a one-liner can be (its max_words): the preview shows its longest case.
@@ -249,6 +252,14 @@ def render_checked(
         return _part_preview(preset, settings, shape)
     face = compose.text_face(settings, None)
     source = SHAPES[shape]
+    own = len(preset.text_blocks)
+    if preset.songs.enabled:  # the reel while its first song plays
+        sung = [(name, SAMPLES["artist"]) for name in SONGS[: preset.songs.count]]
+        preset = songs.page(preset, sung, SAMPLES["artist"], 1, face)
+
+    def called(n: int) -> str:
+        return f"Text {n}" if n <= own else f"Song {n - own}'s name"
+
     preset = compose.moved_layout(preset, face)  # as a render lays it out
     preset, _ = compose.centered(preset, source, face)  # the stand-in, as a video would be
     notes: list[str] = []
@@ -325,24 +336,24 @@ def render_checked(
         widest = max(p.font.length(line, fitted) for line in lines)
         if widest > block.max_width + 2:
             notes.append(
-                f"Text {i} is too long: even at its smallest size ({block.min_size}) it is "
+                f"{called(i)} is too long: even at its smallest size ({block.min_size}) it is "
                 f"wider than its max width ({block.max_width} px). Shorten it or break the line."
             )
         elif p.size < fitted:
             notes.append(
-                f"Text {i} is squeezed from size {fitted} to {p.size} to keep its gap to the "
+                f"{called(i)} is squeezed from size {fitted} to {p.size} to keep its gap to the "
                 "video. Lower the gap or move the text nearer the edge."
             )
         top, bottom = p.band
         over = min(bottom, covered[1]) - max(top, covered[0])
         if preset.framing.mode == "none" and over > 2:
-            notes.append(f"Text {i} runs over the video by {round(over)} px.")
+            notes.append(f"{called(i)} runs over the video by {round(over)} px.")
         if face_band and min(bottom, face_band[1]) - max(top, face_band[0]) > 2:
-            notes.append(f"Text {i} covers where the streamer's face usually is.")
+            notes.append(f"{called(i)} covers where the streamer's face usually is.")
         for j in range(i, len(inks)):
             other = inks[j]
             if min(bottom, other[1]) - max(top, other[0]) > 2:
-                notes.append(f"Text {i} and text {j + 1} overlap.")
+                notes.append(f"{called(i)} and {called(j + 1).lower()} overlap.")
     corners = None
     if preset.framing.mode == "none" and preset.framing.corner_radius:
         corners = ((x0, y0, x1, y1), preset.framing.corner_radius,
@@ -366,7 +377,7 @@ def render_checked(
                 if min(bottom, box[3]) - max(top, box[1]) > 2 and _wide_overlap(
                     placed[k - 1], box, frame[0]
                 ):
-                    notes.append(f"Picture {n} covers part of text {k}.")
+                    notes.append(f"Picture {n} covers part of {called(k).lower()}.")
         if placed or corners or pictures:
             _lay(image, text.draw(placed, frame, work / "text.png", corners, pictures))
         if preset.split.enabled:
