@@ -50,6 +50,7 @@ from agentic_editor import (
     research,
     songfacts,
     songlist,
+    songs,
     strikes,
     tiktok,
 )
@@ -1568,10 +1569,18 @@ def create_app(
         sources = list(dict.fromkeys(s.strip() for s in body.sources if s.strip()))
         for source in sources:  # all of them before any job starts
             check_source(source)
+        if (compared := presets(account)[body.presets[0]]).songs.enabled:
+            count = compared.songs.count
+            if len(sources) != count:
+                raise HTTPException(
+                    422, f"{compared.label} plays {count} songs: give it {count} different links"
+                )
+            sources = [songs.together(sources)]  # one reel, so one job
         within_limit(account, session, len(sources))
         created = []
         for source in sources:
-            title = source if source.startswith("http") else ""
+            one = source.startswith("http") and "\n" not in source
+            title = source if one else ""
             created.append(
                 enqueue(
                     session,
@@ -1775,6 +1784,8 @@ def create_app(
         mine_ = presets(account)
         if unknown := [n for n in names if n not in mine_]:
             raise HTTPException(422, f"unknown preset {', '.join(unknown)}")
+        if several := [mine_[n].label for n in names if mine_[n].songs.enabled]:
+            raise HTTPException(422, f"{several[0]} needs several songs: start it from New edit")
         return list(dict.fromkeys(names))
 
     def learn_again(found: ResearchAccount, session: Session) -> None:
@@ -3337,9 +3348,14 @@ def create_app(
         return feed
 
     def checked_feed(body: FeedRequest, owner: Account | None) -> FeedRequest:
-        unknown = set(body.presets) - presets(owner).keys()
+        available = presets(owner)
+        unknown = set(body.presets) - available.keys()
         if unknown:
             raise HTTPException(422, f"unknown preset(s): {', '.join(sorted(unknown))}")
+        if several := [available[n].label for n in body.presets if available[n].songs.enabled]:
+            raise HTTPException(
+                422, f"{several[0]} needs several songs and a feed gives one video at a time"
+            )
         location = body.location.strip()
         if body.kind == "folder":
             # A folder feed reads this computer's disk, which only the admin may.

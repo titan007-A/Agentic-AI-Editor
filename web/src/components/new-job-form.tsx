@@ -9,18 +9,28 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { filled, PresetFieldInputs, useFieldValues } from "@/components/job-fields";
+import { SongInputs } from "@/components/song-inputs";
 import { Textarea } from "@/components/ui/textarea";
 import { useTrimChoice } from "@/components/trim-choice";
 import { UploadList } from "@/components/upload-list";
 import { useMe } from "@/hooks/use-me";
 import { useUploads } from "@/hooks/use-uploads";
 import { api, errorText, type Job, type Preset } from "@/lib/api";
-import { fieldNotes, presetFields } from "@/lib/preset-fields.mjs";
+import {
+  comparesSongs,
+  fieldNotes,
+  presetFields,
+  songLinks,
+  songNotes,
+  songSources,
+  typedLink,
+} from "@/lib/preset-fields.mjs";
 
 export function NewJobForm({ onCreated }: { onCreated: (jobs: Job[]) => void }) {
   const [presets, setPresets] = useState<Preset[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
   const [links, setLinks] = useState("");
+  const [songNames, setSongNames] = useState<string[]>([]);
   const uploads = useUploads();
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
@@ -39,16 +49,22 @@ export function NewJobForm({ onCreated }: { onCreated: (jobs: Job[]) => void }) 
       .catch(() => {});
   }, []);
 
-  const sources = [
-    ...links
-      .split(/\s+/)
-      .map((s) => s.trim())
-      .filter(Boolean),
-    ...uploads.sources,
-  ];
-
   const preset = presets.find((p) => chosen.includes(p.name));
   const fields = preset ? presetFields(preset) : [];
+  // A preset that compares songs makes one job of all its links, a link a song.
+  const songs = comparesSongs(preset) ? Number(preset?.songs.count) : 0;
+  const rows = songLinks(links, songs);
+  const names = Array.from({ length: songs }, (_, i) => songNames[i] ?? "");
+  const sources = songs
+    ? songSources(rows, uploads.sources)
+    : [
+        ...links
+          .split(/\s+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        ...uploads.sources,
+      ];
+  const videos = songs ? Math.min(sources.length, 1) : sources.length;
 
   // One preset a job: choosing one replaces the one chosen before.
   function toggle(name: string, on: boolean) {
@@ -67,7 +83,13 @@ export function NewJobForm({ onCreated }: { onCreated: (jobs: Job[]) => void }) 
     setBusy(true);
     try {
       let jobs: Job[];
-      if (fields.length) {
+      if (songs) {
+        const used: Record<string, number> = {};
+        const given = fieldNotes(fields, fieldValues.values, used);
+        const told = [songNotes(names), given, notes.trim()].filter(Boolean).join("\n");
+        jobs = await api.createJobs(sources, chosen, told);
+        fieldValues.keep(used);
+      } else if (fields.length) {
         // A job each, as a number the preset writes counts up from one video to the next.
         jobs = [];
         const used: Record<string, number> = {};
@@ -83,6 +105,7 @@ export function NewJobForm({ onCreated }: { onCreated: (jobs: Job[]) => void }) 
       toast.success(`${jobs.length} job${jobs.length === 1 ? "" : "s"} queued`);
       setStartedHere((n) => n + jobs.length);
       setLinks("");
+      setSongNames([]);
       uploads.clear();
       setNotes("");
       onCreated(jobs);
@@ -101,14 +124,25 @@ export function NewJobForm({ onCreated }: { onCreated: (jobs: Job[]) => void }) 
       <CardContent>
         <form onSubmit={submit} className="space-y-5">
           <div className="space-y-2">
-            <Label htmlFor="links">Video links, one per line</Label>
-            <Textarea
-              id="links"
-              rows={3}
-              placeholder="https://..."
-              value={links}
-              onChange={(e) => setLinks(e.target.value)}
-            />
+            {songs ? (
+              <SongInputs
+                links={rows}
+                names={names}
+                onLink={(i, value) => setLinks(typedLink(rows, i, value))}
+                onName={(i, value) => setSongNames(names.map((n, k) => (k === i ? value : n)))}
+              />
+            ) : (
+              <>
+                <Label htmlFor="links">Video links, one per line</Label>
+                <Textarea
+                  id="links"
+                  rows={3}
+                  placeholder="https://..."
+                  value={links}
+                  onChange={(e) => setLinks(e.target.value)}
+                />
+              </>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <input
                 ref={fileInput}
@@ -146,6 +180,7 @@ export function NewJobForm({ onCreated }: { onCreated: (jobs: Job[]) => void }) 
                     <span className="block text-sm font-medium">{p.label}</span>
                     <span className="block text-xs text-muted-foreground">
                       {p.resolution} · {p.min_duration}-{p.max_duration}s
+                      {comparesSongs(p) && ` · ${p.songs.count} songs, one by one`}
                     </span>
                   </span>
                 </label>
@@ -157,7 +192,7 @@ export function NewJobForm({ onCreated }: { onCreated: (jobs: Job[]) => void }) 
             fields={fields}
             values={fieldValues.values}
             onChange={fieldValues.setValues}
-            videos={sources.length}
+            videos={videos}
             idPrefix="job-field"
           />
 
@@ -178,15 +213,17 @@ export function NewJobForm({ onCreated }: { onCreated: (jobs: Job[]) => void }) 
             disabled={
               busy ||
               uploads.pending ||
-              sources.length === 0 ||
+              (songs ? sources.length !== songs : sources.length === 0) ||
               chosen.length === 0 ||
               !filled(fields, fieldValues.values) ||
-              (left !== null && sources.length > left)
+              (left !== null && videos > left)
             }
           >
             {uploads.pending
               ? "Waiting for the uploads..."
-              : `Start ${sources.length > 1 ? `${sources.length} jobs` : "job"}`}
+              : songs && sources.length > songs
+                ? `Only ${songs} songs fit: remove one`
+                : `Start ${videos > 1 ? `${videos} jobs` : "job"}`}
           </Button>
           {daily && left !== null && (
             <p className="text-sm text-muted-foreground" data-testid="daily-left">

@@ -34,7 +34,7 @@ import {
   type ResearchItem,
   type Site,
 } from "@/lib/api";
-import { asksTrim, entryFields, fieldNotes } from "@/lib/preset-fields.mjs";
+import { asksTrim, comparesSongs, entryFields, fieldNotes } from "@/lib/preset-fields.mjs";
 import { offeredSites } from "@/lib/research-sites.mjs";
 import { cn } from "@/lib/utils";
 
@@ -180,7 +180,7 @@ function Researcher() {
     refreshAccounts();
     api
       .presets()
-      .then(setPresets)
+      .then((list) => setPresets(list.filter((p) => !comparesSongs(p))))
       .catch(() => {});
   }, [refreshList, refreshAccounts]);
   usePolling(refreshAccounts, accounts.some(learning) ? RUNNING_POLL_MS : null);

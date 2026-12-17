@@ -33,6 +33,7 @@ from agentic_editor import (
     shazam,
     slots,
     songfacts,
+    songs,
     strikes,
     style,
     tiktok,
@@ -162,13 +163,18 @@ class Tracker:
             return
         if stage == "song":  # its song, year and label (pipeline.song_known): not a stage
             try:
-                facts = songfacts.Facts(**json.loads(message)).as_dict()
+                told = json.loads(message)  # a list when the reel plays several
+                known = [songfacts.Facts(**f) for f in (told if isinstance(told, list) else [told])]
+                first, *others = known
             except (ValueError, TypeError) as exc:  # a notice, never the job's end
                 log.warning("job %s: a song message that can't be read: %s", self.job_id, exc)
                 return
+            facts = first.as_dict()
+            if others:
+                facts["others"] = [f.as_dict() for f in others]
             with self.Session() as db:
                 db.get(Job, self.job_id).song_facts = facts
-                line = f"song: {songfacts.Facts(**facts).line()}"
+                line = f"song: {'; '.join(f.line() for f in known)}"
                 db.add(Event(job_id=self.job_id, stage="song", message=line, progress=self.value))
                 db.commit()
             return
@@ -857,6 +863,10 @@ def _write_caption(output_id: int, Session: sessionmaker, settings: Settings, ro
             # A part's caption is the preset's own ("Part 2"): nothing to write it from.
             text = parts.caption(preset.parts, number, edl.get("parts") or number)
             written = caption.Written(text, [], [])
+        elif preset and preset.songs.enabled and edl.get("songs") and not topic and not named[0]:
+            played = [(s["song"], s.get("artist", "")) for s in edl["songs"]]
+            text = songs.caption(preset.songs, played, songs.shared([a for _, a in played]))
+            written = caption.Written(text, [], [])
         elif source_ref.startswith(studio.SOURCE):  # an animation's caption is its Plan's
             written = studio.caption_of(source_ref.removeprefix(studio.SOURCE), Session)
         elif wanted.about == "original" and not topic and not named[0]:
@@ -965,7 +975,8 @@ def run_learning(
 
 
 def reel_codes(sources) -> set[str]:
-    return {code for source in sources if (code := research.code_of(source))}
+    links = (link for source in sources for link in songs.links(source))
+    return {code for link in links if (code := research.code_of(link))}
 
 
 def taste(db, found: Research) -> dict:
@@ -1090,6 +1101,7 @@ def research_context(
         learned["strikes"] = [(e.song, e.artist) for e in strikes.listed(db)]
     # Not the ones that cut into parts: a researched reel is never edited with one.
     available = pickable(load_presets(accounts.presets_dir(user, settings.presets_dir)))
+    available = {n: p for n, p in available.items() if not p.songs.enabled}  # one reel, one song
     if account is None:
         return research.Context(presets=research.describe_presets(available), **learned)
     if stale(account.learned_at):

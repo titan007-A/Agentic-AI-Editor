@@ -51,5 +51,7 @@ export function JobStatus({ job }: { job: Job }) {
 
 export function jobLabel(job: Job): string {
   if (job.title) return job.title;
+  const links = job.source.split("\n");
+  if (links.length > 1) return `${links.length} songs`;
   return job.source.replace(/^upload:[0-9a-f]+\//, "");
 }

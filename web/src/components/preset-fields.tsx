@@ -305,6 +305,36 @@ export const SECTIONS: { title: string; fields: Field[] }[] = [
     ],
   },
   {
+    title: "Songs one after another",
+    fields: [
+      {
+        path: "songs.enabled",
+        label:
+          "Compare songs: one link a song, the best part of each played in turn with its own sound (sets the video's place)",
+        kind: "switch",
+      },
+      { path: "songs.count", label: "How many songs (2 to 5)", kind: "number" },
+      { path: "songs.top", label: "Video starts at (px)", kind: "number" },
+      { path: "songs.height", label: "Video's height (px)", kind: "number" },
+      {
+        path: "songs.label",
+        label: "Each name in the list ({number}, {song}, {artist}; empty: no list)",
+        kind: "text",
+      },
+      { path: "songs.font", label: "List font", kind: "font" },
+      { path: "songs.size", label: "List size", kind: "number" },
+      { path: "songs.color", label: "List color", kind: "color" },
+      { path: "songs.playing_color", label: "Color of the song playing", kind: "color" },
+      { path: "songs.list_top", label: "List starts at (px)", kind: "number" },
+      { path: "songs.spacing", label: "From one name to the next (px)", kind: "number" },
+      {
+        path: "songs.caption",
+        label: "Post caption ({artist}, {songs}: the numbered list; empty: none)",
+        kind: "textarea",
+      },
+    ],
+  },
+  {
     title: "Streamer facecam",
     fields: [
       {

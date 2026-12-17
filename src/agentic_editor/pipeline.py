@@ -5,8 +5,10 @@ planning LLM for every preset, then rendering with the vision model reviewing re
 Each model is unloaded before the next stage starts."""
 
 import functools
+import itertools
 import json
 import logging
+import random
 import re
 import secrets
 import shutil
@@ -34,6 +36,7 @@ from agentic_editor import (
     silence,
     slots,
     songfacts,
+    songs,
     subtitles,
     trim,
 )
@@ -53,7 +56,7 @@ from agentic_editor.analyze import (
 from agentic_editor.backends import Backends
 from agentic_editor.clipper import hunt as kick_hunt
 from agentic_editor.cuts import clean_edl
-from agentic_editor.edl import EDL, Clip, Cue, Shot
+from agentic_editor.edl import EDL, Clip, Cue, Shot, Sung
 from agentic_editor.heuristic import plan_by_energy
 from agentic_editor.llm import LLMError, OllamaClient
 from agentic_editor.planner import overlap, pick_emphasis, plan_variants, plan_whole
@@ -1011,6 +1014,15 @@ def run(
 ) -> Result:
     """Each run's outputs go to a folder of their own, named by `run_id` (a new one when
     not given), so a later run of the same video and preset doesn't replace them."""
+    refs = songs.links(source_ref)
+    compared = next((p for p in presets if p.songs.enabled), None)
+    if compared is not None:
+        if len(presets) > 1:
+            raise ValueError(f"{compared.label} makes one reel of several songs: run it by itself")
+        return in_a_row(refs, compared, settings, backends, notes, progress,
+                        run_id or secrets.token_hex(4))  # fmt: skip
+    if len(refs) > 1:
+        raise ValueError("a job of several videos needs a preset that plays songs one by one")
     progress("download", f"fetching {source_ref}")
     source = resolve_source(source_ref, settings)
     progress("title", source.title)
@@ -1479,6 +1491,156 @@ def in_parts(
     return Result(source.title, outputs, failures)
 
 
+def heard_or_told(
+    source: download.Source, work_dir: Path, router: ModelRouter, progress: Progress
+) -> names.Song | None:
+    """The song as Shazam hears it, else as the post's caption says."""
+    progress("analyze", "recognising the song from its sound")
+    if found := shazam.song(source.path, work_dir):
+        return found
+    if not source.description.strip():
+        return None
+    progress("analyze", "reading the song from the post's caption")
+    try:
+        with router.planner() as llm:
+            return caption.performed_in(llm, source.title, source.description)
+    except (LLMError, httpx.HTTPError) as exc:
+        log.warning("couldn't read the song from the caption: %s", exc)
+        return None
+
+
+@dataclass
+class Read:
+    """An editor's instruction read into the presets (see understand), by preset name."""
+
+    decisions: dict[str, tuple[list[str], list[str]]]
+    planning: dict[str, str | None]
+    start_at: str | None = None
+
+
+def in_a_row(
+    refs: list[str],
+    preset: Preset,
+    settings: Settings,
+    backends: Backends,
+    notes: str | None,
+    progress: Progress,
+    run_id: str,
+) -> Result:
+    """One reel of several songs, each from its own video, one after another
+    (presets.Songs). Every song is edited by its own copy of the preset (songs.page); all
+    of them or none, as a comparison with one missing isn't one."""
+    spec = preset.songs
+    if len(refs) != spec.count:
+        raise ValueError(f"{preset.label} compares {spec.count} songs: give it {spec.count} links")
+    sources, folders = [], []
+    for i, ref in enumerate(refs, 1):
+        progress("download", f"fetching song {i}: {ref}")
+        sources.append(resolve_source(ref, settings))
+        folders.append(settings.cache_dir / file_hash(sources[-1].path))
+        folders[-1].mkdir(parents=True, exist_ok=True)
+        if folders.index(folders[-1]) != i - 1:
+            same = folders.index(folders[-1]) + 1
+            raise ValueError(f"links {same} and {i} are the same video: each song needs its own")
+    progress("parts", str(len(refs)))
+    router = ModelRouter(settings, backends, progress)
+
+    texts, notes = names.texts_from_notes(notes)
+    preset = names.with_texts(preset, texts)
+    numbered = {f"song_{i}" for i in range(1, len(refs) + 1)}
+    given, notes = names.from_notes(notes, numbered | {"artist"} | names.fields(preset))
+    for name, (low, high) in preset.random_fields.items():  # the same on every song
+        if name in names.fields(preset):
+            given.setdefault(name, str(random.randint(low, high)))
+    heard = []
+    for i, (source, folder) in enumerate(zip(sources, folders, strict=True), 1):
+        told = given.get(f"song_{i}") and given.get("artist")
+        heard.append(None if told else heard_or_told(source, folder, router, progress))
+    found, artist, doubts = songs.settle([s.title for s in sources], given, heard)
+    title = ", ".join(song for song, _ in found)
+    title = f"{artist}: {title}" if artist else title
+    progress("title", title)
+    (preset,), decisions, planning, start_at = understand(router, [preset], notes, progress)
+
+    out_dir = settings.media_dir / "outputs" / folders[0].name / run_id
+    work = out_dir / f"{preset.name}-work"
+    work.mkdir(parents=True, exist_ok=True)
+    face = compose.text_face(settings, None)
+    facts: list[dict] = []
+    pieces: list[Output] = []
+
+    def told_of(number: int) -> Progress:
+        def tell(stage: str, message: str) -> None:
+            if stage == "song":
+                facts.append(json.loads(message))
+            elif stage != "title":
+                progress(stage, f"song {number}: {message}")
+
+        return tell
+
+    try:
+        for i, (source, folder, (song, singer)) in enumerate(
+            zip(sources, folders, found, strict=True), 1
+        ):
+            one = songs.page(preset, found, artist, i, face)
+            fields = {k: v for k, v in given.items() if k not in numbered}
+            fields |= {"song": song, "artist": singer or artist}
+            lines = "\n".join(f"{k}: {v}" for k, v in fields.items() if v)
+            read = Read({one.name: decisions[preset.name]}, {one.name: planning[preset.name]},
+                        start_at)  # fmt: skip
+            with slots.video(folder).turn("edit it", told_of(i)):
+                made = edit_presets(source, folder, [one], settings, backends, lines, told_of(i),
+                                    run_id, work, read)  # fmt: skip
+            if not made.outputs:
+                raise RuntimeError(f"song {i} ({song}) couldn't be made")
+            pieces += made.outputs
+        progress("render", "putting the songs together")
+        dest = out_dir / f"{preset.name}.mp4"
+        with slots.encoding(progress=progress):
+            lengths = songs.join([p.path for p in pieces], dest, work)
+        ends = list(itertools.accumulate(lengths))
+        length = ffmpeg.probe(dest).duration
+        if abs(length - ends[-1]) > 0.5:
+            raise RuntimeError(f"the songs came out {length:.1f}s together, not {ends[-1]:.1f}s")
+        thumbnail = None
+        if shown := next((p.thumbnail for p in pieces if p.thumbnail), None):
+            thumbnail = out_dir / f"{preset.name}-thumb{shown.suffix}"
+            shutil.copy(shown, thumbnail)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if facts:
+        progress("song", json.dumps(facts))
+
+    sung = [
+        Sung(song=song, artist=singer, start=max(0.0, end - took), end=end, source=ref,
+             source_start=piece.edl.clips[0].start)
+        for (song, singer), end, took, ref, piece in zip(
+            found, ends, lengths, refs, pieces, strict=True
+        )
+    ]  # fmt: skip
+    noted, issues = [], []
+    for i, (song, piece) in enumerate(zip(sung, pieces, strict=True), 1):
+        clip = piece.edl.clips[0]
+        noted.append(f"song {i}: {song.song}, {clip.start:.1f}-{clip.end:.1f}s of its video")
+        noted += [f"song {i}: {line}" for line in piece.edl.decisions]
+        issues += [f"song {i}: {line}" for line in piece.issues]
+        doubts += [f"song {i}: {line}" for line in piece.doubts]
+    edl = EDL(
+        clips=[Clip(start=0, end=ends[-1], reason=f"{len(sung)} songs, one after another")],
+        title=title, crop_mode="none", songs=sung, decisions=noted, doubts=doubts,
+    )  # fmt: skip
+    (out_dir / f"{preset.name}.edl.json").write_text(edl.model_dump_json(indent=2))
+    meta = {"title": title, "url": sources[0].url, "notes": notes,
+            "uploader": sources[0].uploader, "description": ""}  # fmt: skip
+    (out_dir / "source.json").write_text(json.dumps(meta))
+    made = Output(preset.name, dest, edl, pieces[0].planner, thumbnail,
+                  max(p.renders for p in pieces), issues, doubts=doubts)  # fmt: skip
+    made.confidence = min([p.confidence for p in pieces] + ([0.6] if doubts else []))
+    made.caption = songs.caption(spec, found, artist)
+    progress("done", f"{preset.name} -> {dest}")
+    return Result(title, [made])
+
+
 def edit_presets(
     source: download.Source,
     work_dir: Path,
@@ -1488,9 +1650,13 @@ def edit_presets(
     notes: str | None,
     progress: Progress,
     run_id: str,
+    out_dir: Path | None = None,
+    read: Read | None = None,
 ) -> Result:
+    """`read` is the instruction already read into the presets (understand), when the
+    caller did that; the notes then hold only lines that give a field ("song: ...")."""
     progress("analyze", f"analyzing {source.title}")
-    out_dir = settings.media_dir / "outputs" / work_dir.name / run_id
+    out_dir = out_dir or settings.media_dir / "outputs" / work_dir.name / run_id
     out_dir.mkdir(parents=True, exist_ok=True)
     router = ModelRouter(settings, backends, progress)
     texts, notes = names.texts_from_notes(notes)
@@ -1507,7 +1673,12 @@ def edit_presets(
     given, notes = names.from_notes(notes, wanted)
     # {channel}: a "channel:" line in the notes wins over the video's own.
     given.setdefault("channel", names.channel_of(source.url, source.uploader))
-    presets, instructed, notes_for, start_at = understand(router, presets, notes, progress)
+    if read is None:
+        presets, *rest = understand(router, presets, notes, progress)
+        read = Read(*rest)
+    instructed = {p.name: read.decisions[p.name] for p in presets}
+    notes_for = {p.name: read.planning[p.name] for p in presets}
+    start_at = read.start_at
     failures: list[str] = []
     errors: list[Exception] = []
 
@@ -1525,18 +1696,7 @@ def edit_presets(
 
     @functools.cache
     def heard() -> names.Song | None:
-        progress("analyze", "recognising the song from its sound")
-        if found := shazam.song(source.path, work_dir):
-            return found
-        if not source.description.strip():
-            return None
-        progress("analyze", "reading the song from the post's caption")
-        try:
-            with router.planner() as llm:
-                return caption.performed_in(llm, source.title, source.description)
-        except (LLMError, httpx.HTTPError) as exc:
-            log.warning("couldn't read the song from the caption: %s", exc)
-            return None
+        return heard_or_told(source, work_dir, router, progress)
 
     @functools.cache
     def came_out(song: str, artist: str) -> str | None:

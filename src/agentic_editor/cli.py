@@ -6,7 +6,7 @@ import signal
 import subprocess
 import sys
 
-from agentic_editor import ffmpeg, logs, pipeline
+from agentic_editor import ffmpeg, logs, pipeline, songs
 from agentic_editor.backends import detect
 from agentic_editor.presets import load_presets
 from agentic_editor.settings import get_settings
@@ -26,8 +26,11 @@ def _run(args: argparse.Namespace) -> int:
         return 2
     backends = detect(settings)
     presets = [available[n] for n in args.preset]
+    sources = args.source
+    if any(p.songs.enabled for p in presets):  # all of them in one reel
+        sources = [songs.together(sources)]
     failed = 0
-    for source in args.source:
+    for source in sources:
         try:
             result = pipeline.run(source, presets, settings, backends, args.notes)
         except Exception as exc:

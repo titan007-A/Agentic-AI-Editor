@@ -163,6 +163,60 @@ export function hasWords(text, words) {
   return !!pattern && pattern.test(text);
 }
 
+/** Whether a preset makes one reel of several songs, a link each, so only the New edit form
+ * can start it. @param {import("./api").Preset | undefined} preset @returns {boolean} */
+export const comparesSongs = (preset) => preset?.songs?.enabled === true;
+
+/**
+ * The link typed for each song: the form's links, one a line, a line left empty for a song
+ * still without one.
+ * @param {string} links
+ * @param {number} count
+ * @returns {string[]}
+ */
+export function songLinks(links, count) {
+  const lines = links.split("\n").map((line) => line.trim());
+  return Array.from({ length: count }, (_, i) => lines[i] ?? "");
+}
+
+/**
+ * The links with song `index`'s changed to what was typed there; several pasted at once
+ * fill the songs after it too.
+ * @param {string[]} rows
+ * @param {number} index
+ * @param {string} typed
+ * @returns {string}
+ */
+export function typedLink(rows, index, typed) {
+  const next = [...rows];
+  const found = typed.trim().split(/\s+/);
+  found.slice(0, rows.length - index).forEach((link, i) => (next[index + i] = link));
+  return next.join("\n");
+}
+
+/**
+ * What each song is made from, in the order they play: its link, else the next uploaded
+ * file. Shorter than the songs while one has neither, longer with a file too many.
+ * @param {string[]} rows
+ * @param {string[]} uploads
+ * @returns {string[]}
+ */
+export function songSources(rows, uploads) {
+  const files = [...uploads];
+  return [...rows.map((link) => link || files.shift() || ""), ...files].filter(Boolean);
+}
+
+/**
+ * The notes lines that name the songs (songs.settle); one left empty is found from its
+ * sound. @param {string[]} names @returns {string}
+ */
+export function songNotes(names) {
+  return names
+    .map((name, i) => (name.trim() ? `song ${i + 1}: ${name.trim()}` : ""))
+    .filter(Boolean)
+    .join("\n");
+}
+
 /**
  * Whether a preset makes reels about a song: its text names the song or artist, or its
  * post caption is about the song.
@@ -174,7 +228,11 @@ export function aboutSong(preset) {
     /\{(song|artist)\}/.test(String(b.text ?? "")),
   );
   const caption = preset.post_caption ?? {};
-  return named || (caption.enabled === true && (caption.about ?? "song") === "song");
+  return (
+    comparesSongs(preset) ||
+    named ||
+    (caption.enabled === true && (caption.about ?? "song") === "song")
+  );
 }
 
 /**

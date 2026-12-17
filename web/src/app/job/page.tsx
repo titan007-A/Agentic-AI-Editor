@@ -144,7 +144,11 @@ function JobDetail() {
           <h1 className="line-clamp-2 font-hand text-3xl leading-tight font-bold break-words sm:text-4xl">
             <span className="marker">{jobLabel(job)}</span>
           </h1>
-          <p className="truncate text-xs text-muted-foreground">{job.source}</p>
+          {job.source.split("\n").map((source) => (
+            <p key={source} className="truncate text-xs text-muted-foreground">
+              {source}
+            </p>
+          ))}
           {job.notes && <p className="text-sm">Notes: {job.notes}</p>}
           {job.trim === false && (
             <p className="text-sm">Whole video: not trimmed to the preset&apos;s length</p>

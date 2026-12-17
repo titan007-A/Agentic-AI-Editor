@@ -152,6 +152,10 @@ def notice(
     Worked out when shown, so a song put on the list later warns on older jobs too."""
     if not facts or not (facts.get("song") or "").strip():
         return None
+    if others := facts.get("others"):  # several songs: the one to know about before posting
+        one = {k: v for k, v in facts.items() if k != "others"}
+        found = [n for f in (one, *others) if (n := notice(f, entries, this_year))]
+        return max(found, key=lambda n: (n.blocked is not None, n.notified, n.new))
     this_year = this_year or datetime.now(UTC).year
     group = facts.get("group") or ""
     entry = on_list(entries, facts["song"], facts.get("artist") or "")

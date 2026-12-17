@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from agentic_editor import features, jobs
 from agentic_editor.clipper import daily, hunt, kick
 from agentic_editor.db import Job, KickHunt, KickStreamer, Output
+from agentic_editor.presets import takes_one
 
 FEATURE = hunt.FEATURE
 DEFAULT_PRESET = "kick-clips"
@@ -109,12 +110,14 @@ def install(app, *, User, DB, renders_of, sees_every_render, presets_of, client=
         """The preset a clip is made with: the one named, else the Kick clips preset, else
         the first that edits; never a download-only or parts one (a clip is cut)."""
         have = presets_of(account)
-        editing = [n for n, p in have.items() if not (p.download_only or p.parts.enabled)]
+        editing = [n for n, p in have.items() if takes_one(p)]
         if name:
             if name not in have:
                 raise HTTPException(422, f"no preset {name!r}")
             if have[name].download_only:
                 raise HTTPException(422, "a download-only preset can't cut clips; pick another")
+            if have[name].songs.enabled:
+                raise HTTPException(422, "a preset that compares songs can't make clips")
             if have[name].parts.enabled:
                 raise HTTPException(422, "a preset that cuts into parts can't make clips")
             return name

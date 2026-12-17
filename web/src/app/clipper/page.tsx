@@ -33,6 +33,7 @@ import {
   type Preset,
 } from "@/lib/api";
 import { clipState, clock, streamLength, working } from "@/lib/kick-clips.mjs";
+import { comparesSongs } from "@/lib/preset-fields.mjs";
 import { cn } from "@/lib/utils";
 
 const SELECT =
@@ -382,7 +383,7 @@ export default function ClipperPage() {
   const [newName, setNewName] = useState("");
 
   const editing = useMemo(
-    () => presets.filter((p) => !p.download_only && !p.parts?.enabled),
+    () => presets.filter((p) => !p.download_only && !p.parts?.enabled && !comparesSongs(p)),
     [presets],
   );
 
@@ -410,7 +411,7 @@ export default function ClipperPage() {
       .then((p) => {
         if (!live) return;
         setPresets(p);
-        const usable = p.filter((x) => !x.download_only && !x.parts?.enabled);
+        const usable = p.filter((x) => !x.download_only && !x.parts?.enabled && !comparesSongs(x));
         const kickPreset = usable.find((x) => x.name === "kick-clips");
         setPreset((kickPreset ?? usable[0])?.name ?? "");
       })
