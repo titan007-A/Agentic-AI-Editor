@@ -136,8 +136,9 @@ def plan(
     """Plan each version with the LLM, falling back to the energy heuristic if it can't
     deliver; then trim each one to the preset and choose its opening inside what it keeps.
     A version that trims down onto one already made is left out. A preset that doesn't
-    trim (the person chose to keep the whole video) gets one plan of all of it."""
-    if not preset.trim:
+    trim (the person chose to keep the whole video) gets one plan of all of it, and so does
+    a video too short to cut (trim.too_short), unless it was asked to start at some line."""
+    if not preset.trim or (start_at is None and trim.too_short(analysis, preset)):
         return [whole_plan(llm, analysis, preset, notes)]
     try:
         edls = plan_variants(llm, analysis, preset, notes, preset.hook.variants, start_at)
@@ -1350,7 +1351,7 @@ def part_marks(
     with ModelRouter(settings, backends, progress).vision() as vision:
         reviewer = vision if _reachable(vision) else None
         return confirmed_watermarks(found, reviewer, source.path, settings, checks, progress,
-                                    frame, CORNER_HEIGHT)  # fmt: skip
+                                    frame, CORNER_HEIGHT, keep_subtitles=True)  # fmt: skip
 
 
 def in_parts(
@@ -2058,9 +2059,11 @@ def confirmed_watermarks(
     progress: Progress,
     frame: tuple[int, int],
     corner_height: float = BLUR_HEIGHT,
+    keep_subtitles: bool = False,
 ) -> list[Watermark]:
     """Candidates the vision model agrees are overlays, and only those the size of one; one
-    in a corner of the frame may be `corner_height` of it tall. A blur over a piece of the
+    in a corner of the frame may be `corner_height` of it tall, and with `keep_subtitles`
+    the video's own subtitles aren't among them. A blur over a piece of the
     scene spoils a video more than a watermark left in, so without the vision model nothing
     is blurred."""
     width, height = frame
@@ -2090,7 +2093,8 @@ def confirmed_watermarks(
     model = vision.model.replace(":", "_").replace("/", "_")
     reads = ocr.available()  # decided with OCR's reading or the vision model's: kept apart
     name = f"watermarks-v{watermarks.VERSION}-c{watermarks.CHECKS_VERSION}-{model}"
-    cache = work_dir / f"{name}{'-ocr' if reads else ''}.json"
+    name += ("-ocr" if reads else "") + ("-subtitles-kept" if keep_subtitles else "")
+    cache = work_dir / f"{name}.json"
     if cache.exists():
         checked = [Watermark.model_validate(m) for m in json.loads(cache.read_text())]
     else:
@@ -2101,7 +2105,7 @@ def confirmed_watermarks(
 
         checked = watermarks.confirm(
             vision, video, candidates, settings.ffmpeg_bin, work_dir / "watermark-checks",
-            read if reads else None,
+            read if reads else None, keep_subtitles,
         )  # fmt: skip
         cache.write_text(json.dumps([m.model_dump() for m in checked]))
     kept = [m for m in checked if m.confirmed]

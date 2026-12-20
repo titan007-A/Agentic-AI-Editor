@@ -16,6 +16,7 @@ import subprocess
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import numpy as np
@@ -666,6 +667,77 @@ def readable(text: str) -> bool:
     return sum(c.isalnum() for c in text) >= 2
 
 
+MOMENTS = 8  # times a mark is read at to tell subtitles from a name
+ALIKE = 0.6  # two readings this close are the same words, a letter or two misread
+
+
+def same_words(a: str, b: str) -> bool:
+    a, b = ("".join(c for c in t.casefold() if c.isalnum()) for t in (a, b))
+    short, long = sorted((a, b), key=len)
+    if len(short) >= 4 and short in long:
+        return True
+    return SequenceMatcher(None, a, b, autojunk=False).ratio() >= ALIKE
+
+
+def changing(texts: list[str]) -> bool:
+    """Whether what a mark reads at different moments is subtitles: a name or a logo says
+    the same thing most of the times it is read, subtitles something new each time."""
+    if len(texts) < 3:
+        return False
+    return 2 * max(sum(same_words(a, b) for b in texts) for a in texts) <= len(texts)
+
+
+def moments(mark: Watermark, count: int = MOMENTS) -> list[float]:
+    """`count` times spread evenly over the time the mark shows."""
+    shown = sum(b - a for a, b in mark.spans)
+    times = []
+    for i in range(count):
+        left = (i + 0.5) * shown / count
+        for a, b in mark.spans:
+            if left <= b - a:
+                times.append(round(a + left, 2))
+                break
+            left -= b - a
+    return times
+
+
+def said_over_time(
+    video: Path, mark: Watermark, ffmpeg_bin: str, dest: Path, read: Callable[[Path], list]
+) -> list[str]:
+    """What the mark's rows read at several moments, where they can be read. A subtitle is
+    often longer than the box, so a line counts when it only crosses it."""
+    from PIL import Image
+
+    texts = []
+    for at in moments(mark):
+        frame = dest / "moment.png"
+        frame.unlink(missing_ok=True)
+        subprocess.run(
+            [ffmpeg_bin, "-v", "error", "-y", "-ss", f"{at:.2f}", "-i", str(video),
+             "-frames:v", "1", str(frame)],
+            check=True,
+        )  # fmt: skip
+        if not frame.exists():
+            continue
+        with Image.open(frame) as image:
+            left = max(0, mark.x - mark.width // 2)
+            top = max(0, mark.y - mark.height // 2)
+            right = min(image.width, mark.x + mark.width + mark.width // 2)
+            bottom = min(image.height, mark.y + mark.height + mark.height // 2)
+            image.convert("RGB").crop((left, top, right, bottom)).save(frame)
+        x0, y0 = mark.x - left, mark.y - top
+        x1, y1 = x0 + mark.width, y0 + mark.height
+        lines = [
+            ln.text
+            for ln in read(frame)
+            if min(ln.x1, x1) > max(ln.x0, x0)
+            and min(ln.y1, y1) - max(ln.y0, y0) >= INSIDE * (ln.y1 - ln.y0)
+        ]
+        if readable(" ".join(lines)):
+            texts.append(" ".join(lines))
+    return texts
+
+
 def confirm(
     vision,
     video: Path,
@@ -673,11 +745,13 @@ def confirm(
     ffmpeg_bin: str,
     work_dir: Path,
     read: Callable[[Path], list] | None = None,
+    keep_subtitles: bool = False,
 ):
     """Ask the vision model which candidates are overlays rather than parts of the scene.
     `read` (OCR: lines with boxes) reads the close-up first when given: it reads only real
     letters, where the vision model now and then reads a watermark into a trouser leg or an
-    empty strip. The vision model reads the box alone only where `read` fails."""
+    empty strip. The vision model reads the box alone only where `read` fails. With
+    `keep_subtitles` the video's own subtitles, which were added on top too, are no mark."""
     from agentic_editor.llm import LLMError, parse
 
     confirmed = []
@@ -723,6 +797,15 @@ def confirm(
                     ),
                 ).overlay
             )
+            if overlay and keep_subtitles and read is not None:
+                try:
+                    said = said_over_time(video, mark, ffmpeg_bin, dest, read)
+                except Exception as exc:
+                    log.warning("couldn't reread watermark candidate %d: %s", i, exc)
+                else:
+                    if changing(said):
+                        log.info("watermark candidate %d is subtitles: %r", i, said)
+                        overlay = False
             log.info("watermark candidate %d reads %r: overlay %s", i, text, overlay)
         except LLMError:
             # No answer is no: a blur over part of the scene spoils the video more than a
