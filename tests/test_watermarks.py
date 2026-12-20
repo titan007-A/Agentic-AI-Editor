@@ -1,7 +1,10 @@
+from types import SimpleNamespace
+
 import numpy as np
+import pytest
 
 from agentic_editor.analysis import watermarks
-from agentic_editor.analysis.watermarks import Watermark, confirm, find, spans
+from agentic_editor.analysis.watermarks import Watermark, changing, confirm, find, moments, spans
 
 FPS, HEIGHT, WIDTH = 2.0, 270, 480
 rng = np.random.default_rng(1)
@@ -113,6 +116,37 @@ def test_only_a_mark_the_vision_model_can_read_is_an_overlay(tmp_path, monkeypat
     assert not verdict(empty) and empty.asked == [["box.jpg"]]
     seen = Vision("@audit.channel", True)
     assert verdict(seen) and seen.asked == [["box.jpg"], ["marked.jpg", "close.jpg"]]
+
+
+def test_subtitles_change_and_a_name_does_not():
+    assert changing(["and not one missing", "top of his class", "He shook on ten", "Yes sir"])
+    assert changing(["Joe is your driver's", "driver's license still good?", "No.", "Why?"])
+    assert not changing(["SUBSCRIBE", "SUBSCRIBE TO MY CHANNEL", "SUBSCRlBE", "SUBSCRIBE"])
+    # Misread or covered now and then, a name is still one name.
+    assert not changing(["@kindrama", "@kindrarna", "@kindrama", "EXIT", "@kindrama"])
+    assert not changing(["@kindrama", "and not one missing"])  # too little to tell
+
+
+def test_moments_are_spread_over_the_time_a_mark_shows():
+    mark = Watermark(x=0, y=0, width=9, height=9, spans=[(10.0, 20.0), (50.0, 60.0)], windows=4)
+    assert moments(mark, 4) == [12.5, 17.5, 52.5, 57.5]
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_subtitles_are_left_alone_where_they_are_to_be_kept(tmp_path, monkeypatch, keep):
+    line = SimpleNamespace(x0=20, y0=10, x1=60, y1=30, text="and not one missing")
+    monkeypatch.setattr(
+        watermarks, "_evidence", lambda *args: (["m.jpg", "c.jpg", "b.jpg"], (20, 10, 60, 30))
+    )
+    said = {1: ["one two", "three four", "five six seven"], 2: ["@kindrama"] * 3}
+    monkeypatch.setattr(watermarks, "said_over_time", lambda video, mark, *a: said[mark.windows])
+    marks = [
+        Watermark(x=0, y=0, width=40, height=20, spans=[(0.0, 5.0)], windows=n) for n in (1, 2)
+    ]
+    checked = confirm(
+        Vision("", True), tmp_path / "v.mp4", marks, "ffmpeg", tmp_path, lambda p: [line], keep
+    )
+    assert [m.confirmed for m in checked] == [not keep, True]
 
 
 def test_spans_bridge_a_single_missing_window():

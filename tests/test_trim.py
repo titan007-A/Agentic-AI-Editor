@@ -1,7 +1,7 @@
 from agentic_editor.edl import EDL, Clip
 from agentic_editor.planner import build_lines
-from agentic_editor.presets import Preset
-from agentic_editor.trim import apply, voice_bounds
+from agentic_editor.presets import Audio, Preset
+from agentic_editor.trim import apply, too_short, voice_bounds
 
 VOCALS = Preset(name="v", label="v", min_duration=20, max_duration=45)
 
@@ -145,3 +145,33 @@ def test_a_preset_that_does_not_trim_keeps_the_plan(make_analysis):
     whole = plan(0.0, 120.0)
     assert apply(whole, analysis, VOCALS.model_copy(update={"trim": False})) == whole
     assert apply(whole, analysis, VOCALS) != whole
+
+
+BABY = Preset(name="b", label="b", min_duration=122, max_duration=243)
+
+
+def test_a_short_video_under_the_presets_minimum_is_kept_whole(make_analysis):
+    quiet_end = make_analysis([], 10.05, silences=[(8.6, 10.05)])
+    assert too_short(quiet_end, BABY)
+    edl = apply(plan(0.0, 10.05), quiet_end, BABY)
+    assert (edl.clips[0].start, edl.clips[0].end) == (0.0, 10.05) and not edl.decisions
+    assert too_short(make_analysis([], 45.3), BABY)
+    assert not too_short(make_analysis([], 60.0), BABY)
+    # A preset it is long enough for still picks its best moment, and the silence left
+    # where the music was taken out still goes.
+    assert not too_short(make_analysis([], 40.0), VOCALS)
+    vocals = BABY.model_copy(update={"audio": Audio(source="vocals")})
+    assert not too_short(quiet_end, vocals)
+
+
+def test_a_longer_video_is_never_cut_under_35_seconds(make_analysis):
+    analysis = make_analysis([], 60.0, silences=[(9.0, 60.0)])
+    edl = apply(plan(0.0, 60.0), analysis, BABY)
+    assert (edl.clips[0].start, edl.clips[0].end) == (0.0, 35.0)
+    analysis = make_analysis([], 60.0, silences=[(0.0, 50.0)])
+    edl = apply(plan(0.0, 60.0), analysis, BABY)
+    assert (edl.clips[0].start, edl.clips[0].end) == (25.0, 60.0)
+    # A preset that makes shorter reels keeps making them.
+    short = BABY.model_copy(update={"min_duration": 20.0, "max_duration": 45.0})
+    analysis = make_analysis([], 60.0, silences=[(9.0, 60.0)])
+    assert apply(plan(0.0, 60.0), analysis, short).clips[0].duration < 20

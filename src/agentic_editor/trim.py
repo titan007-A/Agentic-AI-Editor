@@ -8,7 +8,7 @@ than the preset allows it chooses which continuous window to keep.
 
 from agentic_editor.analysis.beats import Beats
 from agentic_editor.analyze import Analysis
-from agentic_editor.edl import EDL
+from agentic_editor.edl import EDL, Clip
 from agentic_editor.planner import Line, build_lines, fit_duration
 from agentic_editor.presets import Preset
 from agentic_editor.silence import Silences, gap_limit, long_gaps, long_silences, merged
@@ -17,6 +17,8 @@ PREROLL = 0.25  # keep the breath before the first word
 DECAY = 0.6  # let the last note or word ring out
 MIN_SILENT_EDGE = 0.6  # shorter quiet at an edge reads as a natural lead-in
 OPENING = 3.0  # seconds that decide whether people keep watching
+KEPT_WHOLE = 45.0  # a video up to this long, and under the preset's minimum, isn't cut
+SHORTEST = 35.0  # what a preset asking for at least this much never goes under
 
 
 def voice_bounds(start: float, end: float, silences: Silences) -> tuple[float, float]:
@@ -244,10 +246,33 @@ def whole_sentences(
     return start, end, notes
 
 
+def too_short(analysis: Analysis, preset: Preset) -> bool:
+    """A short video the preset wants longer than it is: cutting it only takes it further
+    from that. Not with the music taken out, where an intro is left silent."""
+    if preset.audio.source != "original" or analysis.duration > preset.min_duration:
+        return False
+    return round(analysis.duration) <= KEPT_WHOLE
+
+
+def carried_on(clip: Clip, analysis: Analysis, preset: Preset) -> Clip:
+    """The clip carried on to SHORTEST, quiet or not, when the preset asks for that much and
+    the video has it: first at its end, then before its start."""
+    if preset.audio.source != "original" or preset.min_duration < SHORTEST:
+        return clip
+    least = min(SHORTEST, analysis.duration)
+    if clip.duration >= least:
+        return clip
+    end = min(analysis.duration, clip.start + least)
+    start = max(0.0, end - least)
+    return clip.model_copy(update={"start": round(start, 3), "end": round(end, 3)})
+
+
 def apply(edl: EDL, analysis: Analysis, preset: Preset) -> EDL:
     if not preset.trim:  # the whole video was asked for
         return edl
     clip = edl.clips[0]
+    if too_short(analysis, preset) and clip.duration >= analysis.duration - 0.1:
+        return edl
     start, end, notes = trim_silence(clip.start, clip.end, analysis.silences)
     lines = build_lines(analysis)
     if end - start > preset.max_duration + 0.25:
@@ -270,6 +295,13 @@ def apply(edl: EDL, analysis: Analysis, preset: Preset) -> EDL:
         if grown != clip:
             notes.append(f"extended to {grown.start:.1f}-{grown.end:.1f}s with neighbouring lines")
             clip = grown
+        longer = carried_on(clip, analysis, preset)
+        if longer != clip:
+            notes.append(
+                f"carried on over quiet to {longer.start:.1f}-{longer.end:.1f}s, so it isn't "
+                f"under {SHORTEST:g}s"
+            )
+            clip = longer
         if clip.duration < preset.min_duration - 0.5:
             what = "voiced material" if preset.hook.optimize else "voice after the chosen opening"
             doubts.append(
