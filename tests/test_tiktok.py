@@ -157,6 +157,36 @@ def test_a_failure_on_the_way_to_tiktok_says_which_part_is_down(gateway, tmp_pat
         download.fetch(VIDEO, tmp_path)
 
 
+def test_a_gateway_whose_vpn_is_off_is_down_and_the_job_waits(gateway, tmp_path, monkeypatch):
+    # From India TikTok sends every video to its page for blocked countries.
+    sent = "ERROR: Unsupported URL: https://www.tiktok.com/in/about"
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeSite(fail=sent).YoutubeDL)
+    monkeypatch.setattr(tiktok, "tunnel", lambda through: None)
+    with pytest.raises(tiktok.GatewayDown, match="VPN is off"):
+        download.fetch(VIDEO, tmp_path)
+
+    # The System page says it too: TikTok did answer, but not with what was asked.
+    class Page:
+        def __init__(self, url):
+            self.url = url
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+        def read(self, size):
+            return b""
+
+    for url, said in (("https://www.tiktok.com/in/about", tiktok.BLOCKED_SAID),
+                      ("https://www.tiktok.com/@tiktok", None)):  # fmt: skip
+        site = FakeSite().YoutubeDL
+        site.urlopen = lambda self, asked, url=url: Page(url)
+        monkeypatch.setattr(yt_dlp, "YoutubeDL", site)
+        assert tiktok.reach(TUNNEL) == said
+
+
 class SocksServer:
     """A SOCKS5 server on this machine that only greets, as an SSH tunnel's -D does."""
 

@@ -36,7 +36,10 @@ DIRECT = "direct"  # Settings.tiktok_proxy for a server TikTok isn't blocked fro
 # app's share links).
 HOST = re.compile(r"(?:[\w-]+\.)*tiktokv?\.com")
 # Asked to see whether TikTok answers: any answer counts, an error page too.
-CHECK = "https://www.tiktok.com/robots.txt"
+# A page of TikTok's rather than its robots.txt, which India gets as well.
+CHECK = "https://www.tiktok.com/@tiktok"
+# Where TikTok sends whoever asks from a country it is blocked in (India: /in/about).
+BLOCKED = re.compile(r"tiktok\.com/[a-z]{2}(?:-[a-z]{2})?/about\b", re.IGNORECASE)
 TIMEOUT = 15.0  # s, for the check through the gateway
 # The backup: NordVPN's SOCKS5 servers, tried in this order with one login.
 NORD = ("us.socks.nordhold.net", "nl.socks.nordhold.net", "se.socks.nordhold.net")
@@ -73,6 +76,11 @@ UNREACHABLE = (
     "TikTok didn't answer through the TikTok gateway ({said}). The tunnel to the gateway Mac "
     "is up, so its VPN is most likely off (or TikTok is down)."
 )
+VPN_OFF = (
+    "The TikTok gateway's VPN is off: TikTok answered with its page for blocked countries. Turn "
+    "the VPN on, on the gateway Mac, with a country outside India."
+)
+BLOCKED_SAID = "TikTok shows its page for blocked countries: the VPN is off"
 BACKUP_DOWN = (
     "Neither the TikTok gateway nor its backup reaches TikTok just now (the backup, NordVPN: "
     "{said})."
@@ -199,12 +207,18 @@ def explained(url: str, settings=None, through: str | None = None) -> Iterator[N
     except GatewayError:
         raise
     except Exception as exc:
-        if not is_link(url) or through in (None, "", DIRECT) or not NETWORK.search(str(exc)):
+        blocked = BLOCKED.search(str(exc)) is not None
+        if not is_link(url) or through in (None, "", DIRECT):
+            raise
+        if not blocked and not NETWORK.search(str(exc)):
             raise
         _resting[through] = time.monotonic() + REST
         down = tunnel(through)
         if through in backups(settings):
-            raise GatewayDown(BACKUP_DOWN.format(said=down or _said(exc))) from exc
+            said = BLOCKED_SAID if blocked else down or _said(exc)
+            raise GatewayDown(BACKUP_DOWN.format(said=said)) from exc
+        if blocked:
+            raise GatewayDown(VPN_OFF) from exc
         if down:
             raise GatewayDown(TUNNEL_DOWN.format(said=down)) from exc
         raise GatewayDown(UNREACHABLE.format(said=_said(exc))) from exc
@@ -297,6 +311,8 @@ def reach(through: str, url: str = CHECK, timeout: float = TIMEOUT) -> str | Non
     try:
         with YoutubeDL(options) as ydl, ydl.urlopen(url) as reply:
             reply.read(256)
+            if BLOCKED.search(reply.url or ""):
+                return BLOCKED_SAID
     except HTTPError:
         return None  # TikTok's own error page: it answered
     except Exception as exc:
